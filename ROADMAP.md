@@ -8,6 +8,10 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Open items
 
+- [ ] Review the 1.4.6 PR: the OS line showed garbage on ApolloOS R9.9 / R10
+      (no ENV:APOLLOVERSION, uninitialised buffer sent). Tested on DEV
+      (R9.9-RC05): announces "ApolloOS R9.9-RC05", smoke 12/12 ok.
+
 - [ ] Review PR #15 (FreeArgs after ReadArgs).
 - [ ] Test 1.4.5 with v4net.device 3.1 on AmigaOS 3.9 and 3.2 (only
       ApolloOS R9.9 tested so far).
