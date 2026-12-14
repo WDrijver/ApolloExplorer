@@ -152,18 +152,63 @@ static void ExecVersionToKickstartVersion( UBYTE execVersion, UBYTE *major, UBYT
 	}
 }
 
+/* Read the first line of an ENV: variable into buf, without its line end.
+   Returns 1 when the variable exists and is not empty. */
+static int readEnvLine( CONST_STRPTR file, char *buf, LONG len )
+{
+	BPTR fh;
+	LONG n;
+
+	memset( buf, 0, len );
+	fh = Open( file, MODE_OLDFILE );
+	if( fh == 0 )
+		return 0;
+	FGets( fh, (STRPTR)buf, len );
+	Close( fh );
+	buf[ len - 1 ] = 0;
+	n = strlen( buf );
+	while( n > 0 && ( buf[ n - 1 ] == '\n' || buf[ n - 1 ] == '\r' || buf[ n - 1 ] == ' ' ) )
+		buf[ --n ] = 0;
+	return n > 0;
+}
+
+/* The official ApolloOS release, built into the ROM since R9.6: "AOSV" at
+   $F800A0, then the release NUL-terminated at $F800A4 (e.g. "R9.9-RC12").
+   Only on a 68080 (AttnFlags bit 10); 0 when the ROM has none. */
+static int readRomRelease( char *buf, LONG len )
+{
+	const volatile UBYTE *p = (const volatile UBYTE *)0xF800A4;
+	LONG i;
+
+	memset( buf, 0, len );
+	if( !( SysBase->AttnFlags & ( 1 << 10 ) ) )
+		return 0;
+	if( *(volatile ULONG *)0xF800A0 != 0x414F5356 )	/* "AOSV" */
+		return 0;
+	for( i = 0; i < len - 1 && p[ i ] > ' ' && p[ i ] < 0x7F; i++ )
+		buf[ i ] = p[ i ];
+	if( i == 0 || p[ i ] != 0 )
+	{
+		memset( buf, 0, len );
+		return 0;
+	}
+	return 1;
+}
+
 static void getOSNameandVersion( char *name, LONG namelen, char *version, LONG versionlen )
 {
 	struct Library *ExecLibrary = NULL;
 	UBYTE min=0, maj=0, rev=0;
 
-	//Did we get the DOSBase
+	/* Both always come back NUL-terminated, empty when nothing was found:
+	   the caller sends whatever is in them. */
+	memset( name, 0, namelen );
+	memset( version, 0, versionlen );
+
 	dbglog( "[getOSNameandVersion] Opening Exec Library.\n" );
 	ExecLibrary = OpenLibrary( "exec.library", 0 );
 	if( ExecLibrary != NULL )
 	{
-		memset( version, 0, versionlen );
-
 		//So we can get the exec version now
 		dbglog( "[getOSNameandVersion] Exec Library opened.  Exec version: %d.%d\n", ExecLibrary->lib_Version, ExecLibrary->lib_Revision );
 
@@ -173,34 +218,28 @@ static void getOSNameandVersion( char *name, LONG namelen, char *version, LONG v
 		//ApolloROM = exec version 51 and is used by ApolloOS and ApolloBoot
 		if( ExecLibrary->lib_Version == 51 )
 		{
-			BPTR versionFileHandle = Open( "ENV:APOLLOVERSION", MODE_OLDFILE );
-			if( versionFileHandle != 0 )
+			if( readEnvLine( (CONST_STRPTR)"ENV:APOLLOVERSION", version, versionlen ) )
 			{
-				//ApolloOS Detected
-				FGets( versionFileHandle, version, versionlen );
-				Close( versionFileHandle );
+				//ApolloOS with its version in ENV:
 				snprintf( name, namelen, "%s", "ApolloOS" );
+			}
+			else if( readEnvLine( (CONST_STRPTR)"ENV:ABVERSION", version, versionlen ) )
+			{
+				//ApolloBoot Detected
+				char patch[16];
+				snprintf( name, namelen, "%s", "ApolloBoot" );
+				if( readEnvLine( (CONST_STRPTR)"ENV:ABPATCH", patch, sizeof( patch ) ) )
+				{
+					LONG n = strlen( version );
+					snprintf( version + n, versionlen - n, "-%s", patch );
+				}
 			}
 			else
 			{
-				versionFileHandle = Open( "ENV:ABVERSION", MODE_OLDFILE );
-				if( versionFileHandle != 0 )
-				{
-					//ApolloBoot Detected
-					snprintf( name, namelen, "%s", "ApolloBoot" );
-					FGets( versionFileHandle, version, versionlen );
-					Close( versionFileHandle );
-					char *patch;
-					LONG patchlen;
-					versionFileHandle = Open( "ENV:ABPATCH", MODE_OLDFILE );
-					if( versionFileHandle != 0 )
-					{
-						FGets( versionFileHandle, patch, patchlen );
-						Close( versionFileHandle );
-					}
-					strcat( version, "-" );
-					strcat( version, patch );
-				}
+				//ApolloOS R9.9 / R10 sets no ENV: version: the ROM holds its release
+				snprintf( name, namelen, "%s", "ApolloOS" );
+				if( !readRomRelease( version, versionlen ) )
+					snprintf( version, versionlen, "%d.%d", ExecLibrary->lib_Version, ExecLibrary->lib_Revision );
 			}
 		}
 		else
@@ -208,8 +247,8 @@ static void getOSNameandVersion( char *name, LONG namelen, char *version, LONG v
 			//set the AmigaOS and version string
 			snprintf( name, namelen, "%s", "AmigaOS" );
 			snprintf( version, versionlen, "%d.%d.%d", maj, min, rev );
-			dbglog( "[getOSNameandVersion] OS Version is %s.\n", version );
 		}
+		dbglog( "[getOSNameandVersion] OS is %s %s.\n", name, version );
 		CloseLibrary( ExecLibrary );
 	}
 	dbglog( "[getOSNameandVersion] Done.\n" );
@@ -339,9 +378,9 @@ static void discoveryThreadBody()
 	struct Library *SocketBase = NULL;
 	int returnCode = 0;
 	int yes = 1;
-	char osVersion[32];
-	char osName[32];
-	char hardwareName[32];
+	char osVersion[32] = { 0 };
+	char osName[32] = { 0 };
+	char hardwareName[32] = { 0 };
 
 	//Open the BSD Socket library
 	dbglog( "[discoveryThread] Opening bsdsocket.library.\n" );
@@ -525,7 +564,7 @@ static void discoveryThreadBody()
 		if( osname )
 		{
 			dbglog( "[discoverySocket] ToolTypes osname: %s\n", osname );
-			strncpy( announceMessage->osName, osname, sizeof( announceMessage->name ) );
+			strncpy( announceMessage->osName, osname, sizeof( announceMessage->osName ) );
 			STRPTR osversion = (STRPTR)FindToolType( (CONST_STRPTR*)diskObject->do_ToolTypes, (CONST_STRPTR)"osversion" );
 			if( osversion )
 			{
@@ -540,7 +579,7 @@ static void discoveryThreadBody()
 			if( strlen( osName ) > 0 )
 			{
 				dbglog( "[discoverySocket] detected osname: %s\n", osName );
-				strncpy( announceMessage->osName, osName, sizeof( announceMessage->name ) );
+				strncpy( announceMessage->osName, osName, sizeof( announceMessage->osName ) );
 			}
 			if( strlen( osVersion ) > 0 )
 			{
@@ -582,7 +621,7 @@ static void discoveryThreadBody()
 		if( strlen( osName ) > 0 )
 		{
 			dbglog( "[discoverySocket] detected osname: %s\n", osName );
-			strncpy( announceMessage->osName, osName, sizeof( announceMessage->name ) );
+			strncpy( announceMessage->osName, osName, sizeof( announceMessage->osName ) );
 		}
 		if( strlen( osVersion ) > 0 )
 		{

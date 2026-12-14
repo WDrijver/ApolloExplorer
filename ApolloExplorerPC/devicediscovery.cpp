@@ -102,10 +102,16 @@ void DeviceDiscovery::onSocketReadReadySlot()
     }
 
     //Otherwise we are good to go
-    QString name( message.name );
-    QString osName( message.osName );
-    QString osVersion( message.osVersion );
-    QString hardware( message.hardware );
+    //The fields are 32 bytes each; an older server may not terminate them
+    //(or fill them with stack garbage), so never read past a field.
+    //Amiga strings are Latin-1.
+    auto field = []( const char *text, size_t size ) {
+        return QString::fromLatin1( text, static_cast<qsizetype>( qstrnlen( text, static_cast<uint>( size ) ) ) );
+    };
+    QString name = field( message.name, sizeof( message.name ) );
+    QString osName = field( message.osName, sizeof( message.osName ) );
+    QString osVersion = field( message.osVersion, sizeof( message.osVersion ) );
+    QString hardware = field( message.hardware, sizeof( message.hardware ) );
 
     LOCK;
 
