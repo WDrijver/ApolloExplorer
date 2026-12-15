@@ -14,7 +14,7 @@
 #include "AEUtil.h"
 #include "AEClientThread.h"
 #include "AEDiscoveryThread.h"
-#include "wbicon.h"
+#include "AEStatusIcon.h"
 
 UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (15.12.2026)";
 
@@ -211,55 +211,8 @@ int main(int argc, char *argv[])
 	AddPort( g_AEServerMessagePort );
 	dbglog( "[master] Master Message Port: 0x%08x\n", (unsigned int)g_AEServerMessagePort );
 
-	//Setup the desktop icon
-	//First the text
-	char iconText[] = "Stop ApolloExplorer";
-
-
-	UWORD iconWidth = 41;
-	UWORD iconHeight = 45;
-	UWORD *wbIconImageData = NULL;
-	struct Image wbIconImage;
-	struct DiskObject iconDiskObject;
-	struct AppIcon *appIcon = NULL;
-
-
-	if( g_ShowWBIcon )
-	{
-		//Copy the icon object into chipram
-		dbglog( "[master] Copying the workbench image data\n" );
-		wbIconImageData = AllocVec( sizeof( iconData ), MEMF_CHIP|MEMF_CLEAR );
-		memcpy( wbIconImageData, &iconData, sizeof( iconData ) );
-
-		//Setup the image struct
-		dbglog( "[master] Setup the image struct for the workbench icon\n" );
-		wbIconImage.Width = iconWidth;
-		wbIconImage.Height = iconHeight;
-		wbIconImage.Depth = 2;
-		wbIconImage.PlaneOnOff = 0x0000;
-		wbIconImage.PlanePick = 0x0003;
-		wbIconImage.NextImage = NULL;
-		wbIconImage.ImageData = wbIconImageData;
-
-		//Now setup the disk object
-		dbglog( "[master] Setup the DiskObject for the workbench icon\n" );
-		memset( &iconDiskObject, 0, sizeof( iconDiskObject ) );
-		iconDiskObject.do_Gadget.Width = iconWidth;
-		iconDiskObject.do_Gadget.Height = iconHeight;
-		iconDiskObject.do_Gadget.GadgetRender = &wbIconImage;
-		iconDiskObject.do_CurrentX = NO_ICON_POSITION;
-		iconDiskObject.do_CurrentY = NO_ICON_POSITION;
-
-		//Add the app icon to the workbench
-		dbglog( "[master] Adding the app icon to workbench.\n" );
-		appIcon = AddAppIcon(	0,
-								0,
-								iconText,
-								g_AEServerMessagePort,
-								0,
-								&iconDiskObject,
-								TAG_END );
-	}
+	//The Workbench AppIcon: a live status display (AEStatusIcon.c)
+	statusIconInit();
 
 	//Start announcing our presence on the network
 	startDiscoveryThread();
@@ -303,6 +256,10 @@ int main(int argc, char *argv[])
 		}
 
 
+		//The AppIcon: double-clicks (its image and label are kept current by a
+		//process of its own, see AEStatusIcon.c)
+		statusIconHandleMessages();
+
 		//Anything on the message port waiting?
 		//dbglog( "Checking message port.\n" );
 		struct Message *newMessage = GetMsg( g_AEServerMessagePort );
@@ -310,13 +267,12 @@ int main(int argc, char *argv[])
 		{
 			//If this is a terminate message, start shutting down the clients
 			struct AEMessage *aeMsg = (struct AEMessage *)newMessage;
-			if( aeMsg->messageType == AEM_Shutdown || aeMsg->messageType == WB_ICON_DOUBLE_CLICKED )
+			if( aeMsg->messageType == AEM_Shutdown )
 			{
 				dbglog( "[master] Got a shutdown message.\n" );
 
 				//remove the icon immediately
-				if( appIcon != NULL ) RemoveAppIcon( appIcon );
-				appIcon = NULL;
+				statusIconCleanup();
 
 				//Signal every cooperating task (discovery thread + all client threads)
 				//to stop.  They each observe g_KeepServerRunning and unwind on their own.
@@ -396,9 +352,9 @@ int main(int argc, char *argv[])
 	//Make sure every cooperating task knows we are leaving.
 	g_KeepServerRunning = 0;
 
-	//Remove the app icon
-	if( appIcon != NULL ) RemoveAppIcon( appIcon );
-	appIcon = NULL;
+	//Remove the app icon (once more is harmless).  A status requester that is still
+	//open sees g_KeepServerRunning == 0 and closes; the drain below waits for it.
+	statusIconCleanup();
 
 	//Stop the discovery thread.  Bounded handshake on a PRIVATE reply port so
 	//that nothing other than the ack can ever satisfy the wait, and a timeout
@@ -458,8 +414,6 @@ int main(int argc, char *argv[])
 	//Give the children's final return-into-system a moment to complete before the
 	//seglist can be unloaded.
 	Delay( 5 );
-
-	if( wbIconImageData != NULL ) FreeVec( wbIconImageData );
 
 	//Free the client list sentinels (all client entries are gone by now).
 	destroyClientThreadList();

@@ -31,7 +31,8 @@ ApolloExplorerServer_SRC	= ApolloExplorerServerAmiga.c \
 							SendFile.c \
 							ReceiveFile.c \
 							MakeDir.c \
-							VolumeList.c
+							VolumeList.c \
+							AEStatusIcon.c
 
 ApolloExplorerTool			= ApolloExplorerTool
 ApolloExplorerTool_SRC 		= ApolloExplorerTool.c

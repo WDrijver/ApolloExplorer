@@ -1,5 +1,14 @@
 IMPORTANT:Make sure you update the server binary on your Amiga BEFORE you use the new client.   All sorts of a interesting things might happen if you don't.
 
+Updates in Version 1.5.0
+The server's Workbench icon shows what the server is doing.  No protocol change.
+Changes for the Amiga server
+ - The icon is the ApolloExplorer icon of ApolloOS (SYS:Tools/ApolloExplorer.info) with a status badge in its top right corner: none when idle, blue when a computer is connected, green with an arrow for the direction in which data moves (down: the Amiga receives, up: it sends, both arrows for both) and red with "!" for 10 s after a transfer error.
+ - The label under the icon shows the state and the speed: "Connected", "In 10.4 MB/s", "Out 8.2 MB/s", "In 6.2 / Out 2.0 MB/s".
+ - A double-click on the icon opens a small status window: the computers connected, the data received and sent since the start, and the number of transfer errors, with the buttons "Keep running" and "Stop server".  A double-click used to stop the server at once; files dropped on the icon also stopped it and are now ignored.
+ - The icons are GlowIcons built into the server: nothing to install.  A Workbench without GlowIcon support shows the old icon, with the live label.
+ - The display costs the transfers about 1-2 %.  NOICON turns it off, as before.
+
 Updates in Version 1.4.7
 Faster transfers.  No protocol change: a 1.4.7 server works with older clients and the other way round, but update both for the full gain.
 Changes for the Amiga server

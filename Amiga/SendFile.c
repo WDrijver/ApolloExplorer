@@ -5,6 +5,7 @@
  *      Author: rony
  */
 
+#include "AEStatusIcon.h"
 #include "SendFile.h"
 
 #define DBGOUT 0
@@ -149,6 +150,7 @@ ProtocolMessage_FileChunk_t *getNextFileSendChunk( char *path, FileSendContext_t
 	{
 		//What should we do here?
 		dbglog( "[getNextFileSendChunk] Reading of file '%s' failed with error code: %d.\n", path, bytesRead );
+		statusNoteError();
 		Close( context->fileHandle );
 		context->fileHandle = (BPTR)NULL;
 		return NULL;
@@ -170,6 +172,7 @@ ProtocolMessage_FileChunk_t *getNextFileSendChunk( char *path, FileSendContext_t
 	context->fileChunkMessage->header.length = offsetof( ProtocolMessage_FileChunk_t, chunk ) + bytesRead;
 
 	//Update book keeping
+	statusAddBytesOut( bytesRead );
 	context->totalBytesLeftToRead -= bytesRead;
 	context->totalBytesRead += bytesRead;
 
