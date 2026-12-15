@@ -49,7 +49,13 @@ repository is public, and the hub instructions hold the lab.
   at pri 9 and a transfer thread sleeps one tick after each icon change.
   Client threads at pri 0-1 cost 15-20 % of the upload speed.
 - The icons come from `Amiga/icons/mkstatusicons.py` (no extra Python
-  modules); previews in `Amiga/icons/preview/`.
+  modules): the ApolloExplorer icon of ApolloOS (`Amiga/icons/ApolloExplorer.info`,
+  from ApolloOS-Binaries `Tools/`) plus a status badge; previews in
+  `Amiga/icons/preview/`.
+- Keep each image at 64 colours or fewer: the 3.9 Workbench maps an icon's
+  palette to screen pens even on a 32-bit screen, and with the source
+  icon's 176/228 colours the badge's colours came out as the nearest free
+  pen (garbled). Check with a pixel-exact screenshot, not the capture card.
 
 ## MTU history (2026-11)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the status icons of the ApolloExplorer server and write them as C data.
+"""Make the status icons of the ApolloExplorer server and write them as C data.
 
     python3 Amiga/icons/mkstatusicons.py
 
@@ -10,13 +10,16 @@ GetDiskObject(): the AmigaOS 3.9 Workbench that ApolloOS uses refuses a
 DiskObject built in memory with NewDiskObject() as AppIcon.  Also writes a
 PNG preview and the .info file of every state to Amiga/icons/preview/.
 
-The look follows the ApolloOS icon set: 48x48, grey with dark outlines, a
-binary transparent colour. Colour is used only for the state: the arrow of
-the active direction turns green, the badge shows blue (a client is
-connected) or red (an error). Up = the Amiga sends, down = it receives.
+The image is the ApolloExplorer icon of ApolloOS (SYS:Tools/ApolloExplorer.info,
+copied to Amiga/icons/ApolloExplorer.info), normal and selected, with a
+status badge in its top right corner: none when idle, blue when a client is
+connected, green with an arrow for the direction data moves (up = the Amiga
+sends, down = it receives, both arrows for both), red with "!" after an
+error.
 
-No third-party Python modules: shapes are drawn with signed distances and
-4x4 supersampling, then the colours are reduced to one palette per image.
+No third-party Python modules: the badge is drawn with signed distances and
+4x4 supersampling over the icon's own pixels; its colours are added to each
+image's palette (256 at most).
 """
 import math
 import os
@@ -31,9 +34,6 @@ STATES = ["idle", "connected", "receiving", "sending", "both", "error"]
 
 OUTLINE = (24, 24, 24)
 
-# Colours per image (index 0, transparent, included in the count below): the
-# gradients need about 60; fewer keeps the Workbench's pen use low.
-MAXCOLOURS = 63
 
 
 # ------------------------------------------------------------ shapes (sdf)
@@ -87,52 +87,51 @@ def grad(top_rgb, bottom_rgb, y0, y1):
 
 # ------------------------------------------------------------ the icon
 
-GREY_ARROW = ((118, 118, 118), (58, 58, 58))
-GREEN_ARROW = ((150, 236, 120), (22, 140, 52))
+# Colours per image, the transparent one included.  The Workbench maps an
+# icon's palette to screen pens, also on a true colour screen: with the 176
+# and 228 colours of the source icon most of the badge's colours came out as
+# the nearest free pen (wrong).  The status icons of 1.5.0 drew right with 63.
+MAXCOLOURS = 64
+
+GREEN_BADGE = ((150, 236, 120), (22, 140, 52))
 BLUE_BADGE = ((120, 190, 255), (22, 90, 190))
 RED_BADGE = ((255, 130, 110), (180, 24, 24))
+WHITE = lambda x, y: (255, 255, 255)
+
+# The badge sits in the top right corner, the free part of the AE icon.
+BX, BY, BR = 39.0, 8.6, 7.6
 
 
 def layers(state):
-    """Back to front: (sdf, colour function, outline width)."""
-    out = []
-    # the plate: a light grey rounded tile, like the ApolloOS drawers
-    plate = lambda x, y: sd_roundrect(x, y, 4, 5, 40, 41, 7)
-    out.append((plate, grad((246, 246, 246), (150, 150, 150), 5, 41), 1.3))
-    # a soft highlight on the upper half of the plate
-    hl = lambda x, y: sd_roundrect(x, y, 6.5, 7.5, 37.5, 22, 5)
-    out.append((hl, grad((255, 255, 255), (226, 226, 226), 7, 22), 0))
-
-    up_on = state in ("sending", "both")
-    down_on = state in ("receiving", "both")
-    up = arrow(16.5, 10, 36, True)
-    down = arrow(27.5, 10, 36, False)
-    out.append((lambda x, y: sd_poly(x, y, up),
-                grad(*(GREEN_ARROW if up_on else GREY_ARROW), 10, 36), 1.1))
-    out.append((lambda x, y: sd_poly(x, y, down),
-                grad(*(GREEN_ARROW if down_on else GREY_ARROW), 10, 36), 1.1))
-
-    if state != "idle":
-        colours = RED_BADGE if state == "error" else BLUE_BADGE
-        badge = lambda x, y: sd_circle(x, y, 38.5, 38.5, 7.6)
-        out.append((badge, grad(*colours, 31, 46), 1.3))
-        shine = lambda x, y: sd_circle(x, y, 37.2, 36.2, 3.4)
-        out.append((shine, lambda x, y: (255, 255, 255), 0, 0.35))
-        if state == "error":
-            bar = lambda x, y: sd_roundrect(x, y, 37.3, 33.6, 39.7, 40.4, 1.1)
-            dot = lambda x, y: sd_circle(x, y, 38.5, 43.0, 1.35)
-            out.append((bar, lambda x, y: (255, 255, 255), 0))
-            out.append((dot, lambda x, y: (255, 255, 255), 0))
+    """The badge of a state, back to front: (sdf, colour function, outline
+    width[, opacity]).  Idle has no badge: the plain ApolloExplorer icon."""
+    if state == "idle":
+        return []
+    colours = {"error": RED_BADGE, "connected": BLUE_BADGE}.get(state, GREEN_BADGE)
+    out = [(lambda x, y: sd_circle(x, y, BX, BY, BR), grad(*colours, BY - BR, BY + BR), 1.3)]
+    out.append((lambda x, y: sd_circle(x, y, BX - 1.6, BY - 2.6, 3.2), WHITE, 0, 0.3))
+    if state == "error":
+        out.append((lambda x, y: sd_roundrect(x, y, BX - 1.2, BY - 5.0, BX + 1.2, BY + 1.6, 1.1), WHITE, 0))
+        out.append((lambda x, y: sd_circle(x, y, BX, BY + 4.1, 1.35), WHITE, 0))
+    elif state in ("receiving", "sending"):
+        pts = arrow(BX, BY - 4.8, BY + 4.8, state == "sending", shaft=1.3, head=3.7, headlen=4.4)
+        out.append((lambda x, y: sd_poly(x, y, pts), WHITE, 0))
+    elif state == "both":
+        up = arrow(BX - 2.5, BY - 4.8, BY + 4.8, True, shaft=0.9, head=2.3, headlen=3.6)
+        down = arrow(BX + 2.5, BY - 4.8, BY + 4.8, False, shaft=0.9, head=2.3, headlen=3.6)
+        out.append((lambda x, y: sd_poly(x, y, up), WHITE, 0))
+        out.append((lambda x, y: sd_poly(x, y, down), WHITE, 0))
     return out
 
 
-def render(state, selected=False):
-    rgba = []
+def render_badge(state):
+    """-> per pixel None (no badge) or (rgb, coverage 0..1)."""
     lay = layers(state)
+    res = []
     for py in range(H):
         for px in range(W):
             acc = [0.0, 0.0, 0.0]
-            cov = 0.0
+            cov = 0
             for sy in range(SS):
                 for sx in range(SS):
                     x = px + (sx + 0.5) / SS
@@ -145,38 +144,107 @@ def render(state, selected=False):
                         if d > 0:
                             continue
                         c = OUTLINE if (ow and d > -ow) else fill(x, y)
-                        if col is None or opacity >= 1.0:
-                            col = c
-                        else:
-                            col = lerp(col, c, opacity)
+                        col = c if (col is None or opacity >= 1.0) else lerp(col, c, opacity)
                     if col is not None:
                         cov += 1
                         for i in range(3):
                             acc[i] += col[i]
-            n = SS * SS
-            if cov / n < 0.5:
-                rgba.append(None)
+            res.append(None if cov == 0 else (tuple(v / cov for v in acc), cov / (SS * SS)))
+    return res
+
+
+# ------------------------------------------------------------ the AE icon
+
+SOURCE = os.path.join(HERE, "ApolloExplorer.info")
+
+
+def unrle_bits(data, count, depth):
+    out = []
+    bits = nb = i = 0
+    def get(n):
+        nonlocal bits, nb, i
+        while nb < n:
+            bits = (bits << 8) | (data[i] if i < len(data) else 0)
+            i += 1
+            nb += 8
+        nb -= n
+        return (bits >> nb) & ((1 << n) - 1)
+    while len(out) < count:
+        n = get(8)
+        if n < 128:
+            out += [get(depth) for _ in range(n + 1)]
+        elif n > 128:
+            out += [get(depth)] * (257 - n)
+    return out[:count]
+
+
+def source_images():
+    """The images of SYS:Tools/ApolloExplorer.info (normal and selected):
+    list of (palette, indices, transparent index)."""
+    d = open(SOURCE, "rb").read()
+    f = d.find(b"FORM")
+    while d[f + 8:f + 12] != b"ICON":
+        f = d.find(b"FORM", f + 4)
+    k, end = f + 12, f + 8 + struct.unpack(">I", d[f + 4:f + 8])[0]
+    images = []
+    while k + 8 <= end:
+        tag, n = d[k:k + 4], struct.unpack(">I", d[k + 4:k + 8])[0]
+        c = d[k + 8:k + 8 + n]
+        if tag == b"FACE":
+            assert c[0] + 1 == W and c[1] + 1 == H
+        if tag == b"IMAG":
+            trans, ncol1, flags, imgfmt, palfmt, depth, isz, psz = struct.unpack(">BBBBBBHH", c[:10])
+            img = c[10:10 + isz + 1]
+            praw = c[10 + isz + 1:10 + isz + 1 + psz + 1]
+            idx = unrle_bits(img, W * H, depth) if imgfmt else list(img[:W * H])
+            if flags & 2:
+                pal_bytes = unrle_bits(praw, (ncol1 + 1) * 3, 8) if palfmt else list(praw)
+                pal = [tuple(pal_bytes[i * 3:i * 3 + 3]) for i in range(ncol1 + 1)]
+            else:
+                pal = images[0][0]
+            images.append((pal, idx, trans if flags & 1 else None))
+        k += 8 + n + (n & 1)
+    return images
+
+
+def compose(image, badge):
+    """The badge over one source image, reduced to MAXCOLOURS colours."""
+    pal, idx, trans = image
+    rgb = [None if v == trans else pal[v] for v in idx]
+    for i, b in enumerate(badge):
+        if b is None:
+            continue
+        c, cov = b
+        if rgb[i] is None:
+            if cov < 0.5:
                 continue
-            c = [acc[i] / cov for i in range(3)]
-            if selected:
-                c = [v * 0.72 for v in c]
-            rgba.append(tuple(int(round(v)) for v in c))
-    return rgba
+        else:
+            c = lerp(rgb[i], c, cov)
+        rgb[i] = tuple(int(round(v)) for v in c)
+    colours = reduce_colours([c for c in rgb if c is not None], MAXCOLOURS - 1)
+    full = [(0, 0, 0)] + colours
+    cache = {}
+    out = []
+    for c in rgb:
+        if c is None:
+            out.append(0)
+            continue
+        if c not in cache:
+            cache[c] = 1 + min(range(len(colours)), key=lambda k: sum((colours[k][j] - c[j]) ** 2 for j in range(3)))
+        out.append(cache[c])
+    return full, out, 0
 
 
 # ------------------------------------------------------------ palette
 
-def palettize(pixels):
-    """-> (palette list of RGB, index list). Index 0 is transparent.
-
-    Merges the closest pair of colours (weighted by use) until at most
-    MAXCOLOURS - 1 remain, then maps every pixel to its nearest colour."""
+def reduce_colours(pixels, limit):
+    """Merges the closest pair of colours (weighted by use) until at most
+    limit remain."""
     counts = {}
     for p in pixels:
-        if p is not None:
-            counts[p] = counts.get(p, 0) + 1
+        counts[p] = counts.get(p, 0) + 1
     cols = [[c[0], c[1], c[2], n] for c, n in counts.items()]
-    while len(cols) > MAXCOLOURS - 1:
+    while len(cols) > limit:
         best = None
         for i in range(len(cols)):
             for j in range(i + 1, len(cols)):
@@ -190,19 +258,7 @@ def palettize(pixels):
         n = a[3] + b[3]
         cols[i] = [(a[k] * a[3] + b[k] * b[3]) / n for k in range(3)] + [n]
         del cols[j]
-    pal = [(0, 0, 0)] + [tuple(int(round(v)) for v in c[:3]) for c in cols]
-    def nearest(p):
-        return min(range(1, len(pal)), key=lambda k: sum((pal[k][i] - p[i]) ** 2 for i in range(3)))
-    cache = {}
-    idx = []
-    for p in pixels:
-        if p is None:
-            idx.append(0)
-        else:
-            if p not in cache:
-                cache[p] = nearest(p)
-            idx.append(cache[p])
-    return pal, idx
+    return [tuple(int(round(v)) for v in c[:3]) for c in cols]
 
 
 # ------------------------------------------------------------ output
@@ -283,9 +339,19 @@ def iff_chunk(tag, data):
     return tag + struct.pack(">I", len(data)) + data + (b"\0" if len(data) & 1 else b"")
 
 
-def glowicon(pal, idx):
+def imag_chunk(pal, idx, trans):
+    depth = max(1, (len(pal) - 1).bit_length())
+    img = rle_bits(idx, depth)
+    palette = bytes(v for c in pal for v in c)
+    flags = 2 | (1 if trans is not None else 0)
+    return iff_chunk(b"IMAG", struct.pack(">BBBBBBHH", trans or 0, len(pal) - 1, flags, 1, 0, depth,
+                                           len(img) - 1, len(palette) - 1) + img + palette)
+
+
+def glowicon(images):
     """A tool icon (.info): the classic DiskObject with the old planar image,
-    then a FORM ICON with the palette-mapped image (OS 3.5+ GlowIcon)."""
+    then a FORM ICON with the palette-mapped images (OS 3.5+ GlowIcon):
+    normal and selected."""
     cw, ch, cd, planes = classic_image()
     gadget = struct.pack(">IhhhhHHHIIIiIHI",
                          0, 0, 0, cw, ch,
@@ -300,13 +366,12 @@ def glowicon(pal, idx):
         -0x80000000, -0x80000000,   # NO_ICON_POSITION
         0, 0, 4096)
     image = struct.pack(">hhhhhIBBI", 0, 0, cw, ch, cd, 1, 3, 0, 0) + planes
-    depth = max(1, (len(pal) - 1).bit_length())
-    img = rle_bits(idx, depth)
-    palette = bytes(v for c in pal for v in c)
-    face = struct.pack(">BBBBH", W - 1, H - 1, 0, 0x11, len(palette) - 1)
-    imag = struct.pack(">BBBBBBHH", 0, len(pal) - 1, 3, 1, 0, depth,
-                       len(img) - 1, len(palette) - 1) + img + palette
-    body = b"ICON" + iff_chunk(b"FACE", face) + iff_chunk(b"IMAG", imag)
+    # FACE's last field is the largest palette, counted in colours - 1 as
+    # the source icon has it (counted in bytes, icon.library drew the
+    # colours past the first image's palette wrong).
+    maxpal = max(len(pal) for pal, _, _ in images)
+    face = struct.pack(">BBBBH", W - 1, H - 1, 0, 0x11, maxpal - 1)
+    body = b"ICON" + iff_chunk(b"FACE", face) + b"".join(imag_chunk(*im) for im in images)
     return disk + image + b"FORM" + struct.pack(">I", len(body)) + body
 
 
@@ -316,19 +381,20 @@ def main():
            "/* Status icons of the ApolloExplorer server: complete .info files (GlowIcons). */",
            "#ifndef STATUSICONS_H", "#define STATUSICONS_H", ""]
     table = []
+    sources = source_images()
     for state in STATES:
-        # Only the normal image: the Workbench draws a selected icon darkened.
-        px = render(state)
-        pal, idx = palettize(px)
-        # the preview shows the image as the Amiga gets it: after the palette
+        badge = render_badge(state)
+        images = [compose(im, badge) for im in sources]
+        # the preview shows the normal image as the Amiga gets it
+        pal, idx, trans = images[0]
         write_png(os.path.join(HERE, "preview", f"{state}.png"),
-                  [None if i == 0 else pal[i] for i in idx])
-        info = glowicon(pal, idx)
+                  [None if i == trans else pal[i] for i in idx])
+        info = glowicon(images)
         with open(os.path.join(HERE, "preview", f"{state}.info"), "wb") as f:
             f.write(info)
         out.append(c_array(f"si_{state}_info", "UBYTE", list(info), 24))
         table.append((state, len(info)))
-        print(f"{state}: {len(pal)} colours, {len(info)} bytes")
+        print(f"{state}: {[len(im[0]) for im in images]} colours, {len(info)} bytes")
     out.append("struct StatusIconFile\n{\n\tconst UBYTE *data;\n\tULONG size;\n\tconst char *name;\n};\n")
     out.append("/* One entry per state, in the order of AEStatusState_t. */")
     out.append("static const struct StatusIconFile statusIconFiles[] =\n{")
