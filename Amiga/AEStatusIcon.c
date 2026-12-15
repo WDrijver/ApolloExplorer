@@ -274,6 +274,30 @@ static struct DiskObject *iconForState( AEStatusState_t state )
 }
 
 /* Replace the AppIcon by one for 'state' with 'label'. */
+/* The icon goes to the top right corner of the Workbench screen: the
+ * Workbench's own disk icons fill the left side.  The position is that of
+ * the image, inside the Workbench backdrop window; the label (LABEL_WIDTH
+ * characters, centred under the image) must stay on the screen as well. */
+#define ICON_IMAGE_WIDTH	48
+#define ICON_MARGIN			8
+
+static void placeIcon( struct DiskObject *icon )
+{
+	LONG x = NO_ICON_POSITION, y = NO_ICON_POSITION;
+	struct Screen *screen = LockPubScreen( (CONST_STRPTR)"Workbench" );
+	if( screen != NULL )
+	{
+		LONG labelWidth = (LONG)screen->RastPort.TxWidth * LABEL_WIDTH;
+		LONG boxWidth = labelWidth > ICON_IMAGE_WIDTH ? labelWidth : ICON_IMAGE_WIDTH;
+		x = screen->Width - ICON_MARGIN - boxWidth + ( boxWidth - ICON_IMAGE_WIDTH ) / 2;
+		y = ICON_MARGIN / 2;
+		if( x < 0 ) x = NO_ICON_POSITION;
+		UnlockPubScreen( NULL, screen );
+	}
+	icon->do_CurrentX = x;
+	icon->do_CurrentY = y;
+}
+
 static void showIcon( AEStatusState_t state, const char *label )
 {
 	struct DiskObject *icon = iconForState( state );
@@ -294,6 +318,7 @@ static void showIcon( AEStatusState_t state, const char *label )
 		RemoveAppIcon( s_AppIcon );
 		s_AppIcon = NULL;
 	}
+	placeIcon( icon );
 	s_AppIcon = AddAppIconA( 0, 0, (STRPTR)s_Label[ next ], s_AppIconPort, (BPTR)NULL, icon, NULL );
 	s_LabelIndex = next;
 	s_ShownState = state;
