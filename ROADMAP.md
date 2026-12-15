@@ -4,25 +4,23 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Status
 
-- Version 1.4.5 (2026-11-25). Joined Apollo Projects on 2026-12-12.
+- Version 1.5.0 (2026-12-15): live status AppIcon (PR 19), on top of
+  1.4.7 faster transfers (PR 18) and 1.4.6 OS name fix (PR 17), all merged.
+  Joined Apollo Projects on 2026-12-12.
 
 ## Open items
 
-- [ ] Review the 1.5.0 PR (live status AppIcon, on top of 1.4.7). Tested on
-      DEV (ApolloOS R10 dev build with the 3.9 workbench.library 46.5): icon
-      states and label during transfers (screen capture), status window and
-      Stop server, aetest all, speed with and without the icon. Still to test:
-      AmigaOS 3.9 and 3.2 (icon look, fallback image), and the error state
-      (a disk that fills up during an upload).
-
-- [ ] Review the 1.4.7 PR (faster transfers, server and clients). Tested
-      on DEV (ApolloOS R10 dev build, AROSTCP and v4net.device 3.3):
-      aetest all and clients pass; numbers in WhatsNew.txt. Still to test
-      on AmigaOS 3.9 / 3.2 (other TCP stacks) and with the GUI by hand.
-
-- [ ] Review the 1.4.6 PR: the OS line showed garbage on ApolloOS R9.9 / R10
-      (no ENV:APOLLOVERSION, uninitialised buffer sent). Tested on DEV
-      (R9.9-RC05): announces "ApolloOS R9.9-RC05", smoke 12/12 ok.
+- [ ] Test 1.4.6-1.5.0 on AmigaOS 3.9 and 3.2 (other TCP stacks): speed,
+      the status icon's look (and the planar fallback on a Workbench without
+      GlowIcons), and with the GUI by hand. So far tested on DEV only
+      (ApolloOS R10 dev build, AROSTCP, v4net.device 3.3).
+- [ ] Test the status icon's error state (a disk that fills up during an
+      upload).
+- [ ] Release 1.5.0: ApolloSoftware-AVL `Tools/ApolloExplorer/1.5.0-beta`
+      (ApolloTeam-dev/ApolloSoftware-AVL PR 24), the ship-list pin in
+      ApolloOS-R10-Dev (PR 78) and the dev collect in ApolloOS-Binaries
+      (PR 15). DEV runs 1.5.0 from SYS:C (old server kept as
+      SYS:C/ApolloExplorerSrv.1-4-x).
 
 - [ ] Review PR #15 (FreeArgs after ReadArgs).
 - [ ] Test 1.4.5 with v4net.device 3.1 on AmigaOS 3.9 and 3.2 (only
