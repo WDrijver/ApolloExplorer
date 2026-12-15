@@ -272,7 +272,11 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 			dbglog( "[master] Waiting for child to tell us what port the client should reconnect on.\n" );
 			struct Message *clientMessage = NULL;
 			struct AEMessage *newClientMessage = NULL;
-			LONG regTimeout = 250;	//~5s at Delay(2)
+			//Wait for the port's signal, not Delay( 2 ) between polls: the child
+			//registers within a few ms, and every poll cost up to 40 ms of the
+			//client's connect time.  WaitSelect() with no sockets is a timed signal
+			//wait; the master is in it only for those few ms.
+			LONG regTimeout = 50;	//~5s at 100 ms per wait
 			while( regTimeout-- > 0 )
 			{
 				clientMessage = GetMsg( msgPort );
@@ -293,7 +297,11 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 					}
 					break;	//Got the child's AEM_NewClient / AEM_KillClient
 				}
-				Delay( 2 );
+				struct timeval regWait;
+				regWait.tv_sec = 0;
+				regWait.tv_usec = 100000;
+				ULONG regSignals = 1UL << msgPort->mp_SigBit;
+				WaitSelect( 0, NULL, NULL, NULL, &regWait, &regSignals );
 			}
 			if( newClientMessage == NULL )
 			{
@@ -580,12 +588,19 @@ static void clientThreadBody()
 	IoctlSocket( childServerSocket, FIONBIO, &nbFlag );
 
 	SOCKET newClientSocket = -1;
-	LONG acceptTimeout = 500;	//~10s at Delay(2); ample for a reconnect
+	LONG acceptTimeout = 100;	//~10s at 100 ms per wait; ample for a reconnect
 	while( g_KeepServerRunning && acceptTimeout-- > 0 )
 	{
 		newClientSocket = (SOCKET)accept( childServerSocket, (struct sockaddr *)&addr, &addrLen );
 		if( newClientSocket >= 0 ) break;
-		Delay( 2 );
+		//Wait for the reconnect itself (was Delay( 2 ): up to 40 ms per connection).
+		fd_set acceptFdSet;
+		FD_ZERO( &acceptFdSet );
+		FD_SET( childServerSocket, &acceptFdSet );
+		struct timeval acceptWait;
+		acceptWait.tv_sec = 0;
+		acceptWait.tv_usec = 100000;
+		WaitSelect( childServerSocket + 1, &acceptFdSet, NULL, NULL, &acceptWait, NULL );
 	}
 	if( newClientSocket < 0 )
 	{
@@ -614,8 +629,10 @@ static void clientThreadBody()
 	//window (and therefore throughput ~= window/RTT) far below what a 100Mbit link can
 	//sustain.  The actual stall cause was Nagle/delayed-ACK interaction (see TCP_NODELAY
 	//below), not buffer size, so we can give the socket a generous window instead.
+	//Measured on a V4 with AROSTCP and v4net.device 3.3 (1.4.7): a 128 KB receive
+	//window lifts uploads; a 128 KB send buffer made downloads slower than 64 KB.
 	sendBufferSize = 65536;
-	receiveBufferSize = 65536;
+	receiveBufferSize = 131072;
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_RCVBUF, &receiveBufferSize, varLen );
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_SNDBUF, &sendBufferSize, varLen );
 
@@ -663,7 +680,7 @@ static void clientThreadBody()
 	int bytesRead = 0;
 	volatile char keepThisConnectionRunning = 1;
 	LONG bytesAvailable = 0;
-	LONG inactivityCount = 300;
+	LONG inactivityCount = 30;	//seconds (one WaitSelect() timeout each)
 	if( message == NULL || fileSendContext == NULL || fileReceiveContext == NULL || deleteContext == NULL )
 	{
 		dbglog( "[child] Out of memory setting up the connection.  Closing it.\n" );
@@ -722,7 +739,24 @@ static void clientThreadBody()
 				continue;
 			}
 
-			//Check if we have reached the inactivity limit
+			//Wait until the client sends something, the master sends a message, or a
+			//second passes.  This used to be Delay( 5 ): every request that arrived on
+			//an idle connection waited up to 100 ms (50 ms on average) before it was
+			//even read, which made a copy of many small files slow.  The upload path
+			//below already waits in WaitSelect() the same way.
+			{
+				fd_set idleFdSet;
+				FD_ZERO( &idleFdSet );
+				FD_SET( newClientSocket, &idleFdSet );
+				struct timeval idleTimeout;
+				idleTimeout.tv_sec = 1;
+				idleTimeout.tv_usec = 0;
+				ULONG idleSignals = 1UL << replyPort->mp_SigBit;
+				if( WaitSelect( newClientSocket + 1, &idleFdSet, NULL, NULL, &idleTimeout, &idleSignals ) != 0 || idleSignals != 0 )
+					continue;
+			}
+
+			//Check if we have reached the inactivity limit (30 quiet seconds)
 			if( inactivityCount-- == 0 )
 			{
 				dbglog( "[child] Pinging client due to inactivity.\n" );
@@ -735,17 +769,14 @@ static void clientThreadBody()
 					dbglog( "[child] Closing connection due to timeout.\n" );
 				}else
 				{
-					inactivityCount = 300;
+					inactivityCount = 30;
 				}
 			}
-
-
-			Delay( 5 );
 			continue;
 		}
 
 		//Reset the inactivity counter
-		inactivityCount = 300;
+		inactivityCount = 30;
 
 		//Pull in the next message from the socket
 		//dbglog( "[child] Reading next network message.\n" );
@@ -975,7 +1006,6 @@ static void clientThreadBody()
 				//Clean up
 				dbglog( "[child] Cleaning up after sending file.\n" );
 				cleanupFileSend( fileSendContext );
-				Delay( 2 );
 
 				break;
 			}
@@ -1023,14 +1053,17 @@ static void clientThreadBody()
 
 				//Now we expect the startoffilesend message
 				dbglog( "[child] Now just waiting for the start-of-filesend message.\n" );
-				IoctlSocket( newClientSocket,FIONREAD ,&bytesAvailable );
-				int retries = 50;
-				while( ( bytesAvailable < sizeof( ProtocolMessage_t ) ) && ( retries > 0 ) )
+				//Wait up to 1 s for it to start arriving (was: 50 FIONREAD polls 40 ms
+				//apart, so most uploads lost 40 ms here); getMessage() then waits for
+				//the rest, bounded by SO_RCVTIMEO.
 				{
-					dbglog( "[child] Waiting for start-of-file-send message (retries remaining %d)\n", retries );
-					retries--;
-					Delay( 2 );
-					IoctlSocket( newClientSocket,FIONREAD ,&bytesAvailable );
+					fd_set sofFdSet;
+					FD_ZERO( &sofFdSet );
+					FD_SET( newClientSocket, &sofFdSet );
+					struct timeval sofTimeout;
+					sofTimeout.tv_sec = 1;
+					sofTimeout.tv_usec = 0;
+					WaitSelect( newClientSocket + 1, &sofFdSet, NULL, NULL, &sofTimeout, NULL );
 				}
 
 				if( getMessage( SocketBase, newClientSocket, message, MAX_MESSAGE_LENGTH ) < sizeof( ProtocolMessage_StartOfFileSend_t ) ||
@@ -1139,7 +1172,6 @@ static void clientThreadBody()
 
 				//We are done
 				cleanupFileReceive( fileReceiveContext );
-				Delay( 2 );
 				break;
 			}
 			case PMT_DELETE_PATH:

@@ -15,6 +15,7 @@
 #include <stdio.h>
 #endif
 #include <string.h>
+#include <stddef.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
 #endif
@@ -142,9 +143,6 @@ ProtocolMessage_FileChunk_t *getNextFileSendChunk( char *path, FileSendContext_t
 		return NULL;
 	}
 
-	//Clear out the current message
-	memset( context->fileChunkMessage->chunk,0, FILE_CHUNK_SIZE );
-
 	//Read the next file data
 	bytesRead = Read( context->fileHandle, context->fileChunkMessage->chunk, FILE_CHUNK_SIZE );
 	if( bytesRead < 0 )
@@ -164,6 +162,12 @@ ProtocolMessage_FileChunk_t *getNextFileSendChunk( char *path, FileSendContext_t
 		return NULL;
 	}
 	dbglog( "[getNextFileSendChunk] Read %d bytes from file '%s'.\n", bytesRead, path );
+
+	//Send only the bytes read.  The message used to carry the whole 32 KB chunk, also
+	//for the last piece of a file, so an 8 KB file cost 32 KB on the wire (and a
+	//memset of 32 KB before every read).  Every client reads a message by its
+	//header length and takes bytesContained bytes from it, so they all accept this.
+	context->fileChunkMessage->header.length = offsetof( ProtocolMessage_FileChunk_t, chunk ) + bytesRead;
 
 	//Update book keeping
 	context->totalBytesLeftToRead -= bytesRead;

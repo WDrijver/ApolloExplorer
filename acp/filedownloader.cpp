@@ -40,7 +40,10 @@ FileDownloader::FileDownloader( QString remoteSources, QString localDestination,
 
     //Start the download thread
     m_DownloadThread->start();
-    QThread::msleep( 500 );
+    //Wait until the thread has set up its connections (up to 2 s).  A fixed sleep
+    //here cost every acp call 500 ms.
+    for( int i = 0; i < 2000 && !m_DownloadThread->isReady(); i++ )
+        QThread::msleep( 1 );
 }
 
 FileDownloader::~FileDownloader()
@@ -73,7 +76,7 @@ bool FileDownloader::connectToHost()
     {
         if( connectedToHost ) break;
         if( disconnectedFromHost ) break;
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 
@@ -84,9 +87,9 @@ bool FileDownloader::connectToHost()
         return false;
     }
 
-    //It seems beneficial to put a wait here. Seems to fix a crash
-    QThread::msleep( 500 );
-
+    //No fixed wait here any more (it was 500 ms): connectedToServerSignal comes
+    //after the server's VERSION reply, so the session is fully set up, and the
+    //thread waited for above has made its connections.
     return true;
 }
 
@@ -107,7 +110,7 @@ void FileDownloader::disconnectFromHost()
     for( int i = 0; i < 1000; i++ )
     {
         if( !connectedToHost )   break;
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 

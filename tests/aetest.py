@@ -316,7 +316,9 @@ class Session:
         while confirmed < chunks:
             while sent < chunks and sent - confirmed < window:
                 part = data[sent * FILE_CHUNK_SIZE:(sent + 1) * FILE_CHUNK_SIZE]
-                payload = struct.pack(">II", sent, len(part)) + part.ljust(FILE_CHUNK_SIZE, b"\0")
+                # Only the bytes of this chunk, as acp and the GUI send it
+                # (uploadthread.cpp): the last chunk of a file is short.
+                payload = struct.pack(">II", sent, len(part)) + part
                 self.send("FILE_CHUNK", payload)
                 sent += 1
             mtype, body = self.recv()

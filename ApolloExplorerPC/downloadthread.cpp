@@ -91,9 +91,11 @@ void DownloadThread::run()
         }
 
 
-        //Reset
+        //Reset.  Poll every 1 ms while a file is being received (incoming chunks
+        //are only handled in processEvents() above, so 10 ms here capped the
+        //download speed), every 10 ms when idle.
         QThread::yieldCurrentThread();
-        QThread::msleep( 10 );
+        QThread::msleep( m_LocalFile.isOpen() ? 1 : 10 );
     }
 
     //cleanup

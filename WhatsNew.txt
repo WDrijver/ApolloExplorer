@@ -1,5 +1,17 @@
 IMPORTANT:Make sure you update the server binary on your Amiga BEFORE you use the new client.   All sorts of a interesting things might happen if you don't.
 
+Updates in Version 1.4.7
+Faster transfers.  No protocol change: a 1.4.7 server works with older clients and the other way round, but update both for the full gain.
+Changes for the Amiga server
+ - The server waits for the network instead of polling it with Delay(): a new connection, the start of an upload and an idle client no longer wait 20-100 ms each time.  A session is set up in about 12 ms instead of 170 ms.
+ - No 40 ms pause after each transfer any more.  Small files are 10 to 20 times faster (8 KB: about 5 ms up, 3 ms down, was 120 ms and 60 ms).
+ - A file chunk is only as long as its data (a short file used to be sent padded to 32 KB), each message goes to the network in one call, and the receive window is 128 KB.  A 16 MB file: up 9.7 -> 11.7 MB/s, down 7.8 -> 8.5 MB/s, on a V4 with AROSTCP and v4net.device 3.3.
+Changes for "acp" and "ash"
+ - acp no longer sleeps 0.7-1.2 s per call and polls every 1 ms instead of every 5-10 ms during a transfer: a 16 MB file goes up at 10.2 MB/s (was 4.2) and down at 8.5 MB/s (was 4.1); 50 files of 8 KB take 0.7 s up and 0.4 s down (were 7.8 s and 5.1 s).
+ - ash waits for the disconnect itself instead of 200 ms: one command takes about 0.1 s (was 0.5 s).
+Changes for the GUI client
+ - The transfer threads poll every 1 ms while a file is moving (was 5-10 ms).
+
 Updates in Version 1.4.6
 Bug fixes for the Amiga server
  - On ApolloOS R9.9 / R10 the OS line in the discovery window showed garbage.  The server now reports "ApolloOS" with the release from the ROM (e.g. R9.9-RC12) when ENV:APOLLOVERSION is not set.

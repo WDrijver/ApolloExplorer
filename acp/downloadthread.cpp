@@ -93,7 +93,7 @@ void DownloadThread::run()
 
         //Reset
         QThread::yieldCurrentThread();
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
     }
 
     //cleanup

@@ -8,6 +8,11 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Open items
 
+- [ ] Review the 1.4.7 PR (faster transfers, server and clients). Tested
+      on DEV (ApolloOS R10 dev build, AROSTCP and v4net.device 3.3):
+      aetest all and clients pass; numbers in WhatsNew.txt. Still to test
+      on AmigaOS 3.9 / 3.2 (other TCP stacks) and with the GUI by hand.
+
 - [ ] Review the 1.4.6 PR: the OS line showed garbage on ApolloOS R9.9 / R10
       (no ENV:APOLLOVERSION, uninitialised buffer sent). Tested on DEV
       (R9.9-RC05): announces "ApolloOS R9.9-RC05", smoke 12/12 ok.

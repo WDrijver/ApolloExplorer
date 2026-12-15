@@ -62,7 +62,10 @@ int sendMessage( struct Library *SocketBase, SOCKET clientSocket, ProtocolMessag
 	unsigned int bytesLeftToSend = message->length;
 	int bytesSent = 0;
 	int bytesSentSoFar = 0;
-	int chunkSize=8192;
+	//Hand the whole message to the stack in one send().  It was sent in 8 KB
+	//pieces, and with TCP_NODELAY each piece ended in a short TCP segment (8192 =
+	//5 full segments + 952 bytes): more packets and more stack calls per chunk.
+	int chunkSize=MAX_MESSAGE_LENGTH;
 	int bytesToSend=0;
 	char *sendBufferPosition = (char*)message;
 	while( bytesLeftToSend > 0 )
