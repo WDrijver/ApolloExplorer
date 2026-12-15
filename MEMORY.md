@@ -35,6 +35,22 @@ repository is public, and the hub instructions hold the lab.
   those first before touching the protocol.
 - A 128 KB send buffer made downloads slower than 64 KB on AROSTCP.
 
+## Status AppIcon (1.5.0, 2026-12-15)
+
+- ApolloOS uses the AmigaOS 3.9 workbench.library (46.5, converted to
+  68080 asm in ApolloOS-R10-Dev): an AppIcon whose DiskObject comes from
+  NewDiskObject() + IconControl() is refused (DupDiskObject fails, error
+  212); a DiskObject from GetDiskObject() of a GlowIcon file works. So the
+  server writes its built-in .info files to T:, loads and deletes them.
+- The AROS-style AppIcon render hook is not available; an icon only
+  changes by RemoveAppIcon + AddAppIcon, and the label text is not copied.
+- During a big transfer the client threads (pri 8) and the TCP stack (5)
+  use the whole CPU, so the Workbench (1) cannot redraw. The sampling runs
+  at pri 9 and a transfer thread sleeps one tick after each icon change.
+  Client threads at pri 0-1 cost 15-20 % of the upload speed.
+- The icons come from `Amiga/icons/mkstatusicons.py` (no extra Python
+  modules); previews in `Amiga/icons/preview/`.
+
 ## MTU history (2026-11)
 
 - The V4 could not send IP packets over 1498 bytes, so every server

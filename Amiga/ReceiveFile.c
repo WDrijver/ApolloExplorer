@@ -5,6 +5,7 @@
  *      Author: rony
  */
 
+#include "AEStatusIcon.h"
 #include "ReceiveFile.h"
 
 #define DBGOUT 0
@@ -111,6 +112,7 @@ int putNextFileSendChunk( ProtocolMessage_FileChunk_t *fileChunkMessage, FileRec
 			//Write error (disk full, write protected, ...).  Stop instead of looping
 			//forever; the caller reports the bytes written so far to the client.
 			dbglog( "[putNextFileSendChunk] Write to '%s' failed (IoErr %ld).  Aborting.\n", context->filePath, IoErr() );
+			statusNoteError();
 			return 0;
 		}
 		totalBytesWriten += bytesWriten;
@@ -119,6 +121,7 @@ int putNextFileSendChunk( ProtocolMessage_FileChunk_t *fileChunkMessage, FileRec
 		dbglog( "[putNextFileSendChunk] Wrote %ld bytes to file.\r", totalBytesWriten );
 	}
 	dbglog( "\n" );
+	statusAddBytesIn( totalBytesWriten );
 
 	//If this is the last chunk, close the file
 	if( context->currentChunk == ( context->totalChunks - 1 ) )
