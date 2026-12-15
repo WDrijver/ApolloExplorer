@@ -17,6 +17,8 @@ class DownloadThread : public QThread
 {
     Q_OBJECT
 public:
+    //True once run() has made its connections and entered its loop.
+    bool isReady() const { return m_Keeprunning; }
     enum ConnectionState
     {
         DISCONNECTED,

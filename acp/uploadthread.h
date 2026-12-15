@@ -29,6 +29,8 @@ private:
     } JobType;
 
 public:
+    //True once run() has made its connections and entered its loop.
+    bool isReady() const { return m_Keeprunning; }
     typedef enum
     {
         UF_NONE,

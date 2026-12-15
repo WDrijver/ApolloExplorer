@@ -35,7 +35,7 @@ QStringList getHostList( QSharedPointer<QSettings> settings, const QStringList p
     //Perform the wait
     while( !scanCompleted )
     {
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 
@@ -153,13 +153,12 @@ bool performDownload( QSharedPointer<QSettings> settings, QStringList arguments,
         //Perform the wait
         while( !uploadEnded )
         {
-            QThread::msleep( 10 );
+            QThread::msleep( 1 );
             QCoreApplication::processEvents();
         }
 
         //Disconnect
-        fileDownloader->disconnectFromHost();
-        QThread::msleep( 500 );
+        fileDownloader->disconnectFromHost();	//waits for the disconnect itself
     }
 
     //Return
@@ -244,13 +243,12 @@ bool performUpload( QSharedPointer<QSettings> settings, QStringList arguments, b
     fileUploader->startUpload();
     while( !uploadEnded )
     {
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 
     //Disconnect
-    fileUploader->disconnectFromHost();
-    QThread::msleep( 500 );
+    fileUploader->disconnectFromHost();	//waits for the disconnect itself
 
     //Return
     if( error ) return false;

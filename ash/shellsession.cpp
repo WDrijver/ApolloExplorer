@@ -56,9 +56,19 @@ bool ShellSession::connectToHost()
 
 void ShellSession::disconnectFromHost()
 {
+    //Wait for the disconnect itself (at most 200 ms, the fixed wait it replaces), so
+    //the close still reaches the server before ash exits.
+    bool disconnected = false;
+    QMetaObject::Connection waitConnection = QObject::connect( &m_ProtocolHandler, &ProtocolHandler::disconnectedFromHostSignal, [&]() {
+        disconnected = true;
+    });
     m_ProtocolHandler.onDisconnectFromHostRequestedSlot();
-    QThread::msleep( 200 );
-    QCoreApplication::processEvents();
+    for( int i = 0; i < 200 && !disconnected; i++ )
+    {
+        QCoreApplication::processEvents();
+        if( !disconnected ) QThread::msleep( 1 );
+    }
+    QObject::disconnect( waitConnection );
 }
 
 int ShellSession::execute( const QString &command )

@@ -39,7 +39,10 @@ FileUploader::FileUploader( QStringList localSources, QString remoteDestination,
     connect( m_UploadThread.get(), &UploadThread::abortedSignal, this, &FileUploader::fileUploadAbortedSlot );
 
     m_UploadThread->start();
-    QThread::msleep(200);
+    //Wait until the thread has set up its connections (up to 2 s).  A fixed sleep
+    //here cost every acp call 200 ms.
+    for( int i = 0; i < 2000 && !m_UploadThread->isReady(); i++ )
+        QThread::msleep( 1 );
 }
 
 FileUploader::~FileUploader()
@@ -72,7 +75,7 @@ bool FileUploader::connectToHost()
     {
         if( connectedToHost ) break;
         if( disconnectedFromHost ) break;
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 
@@ -83,9 +86,9 @@ bool FileUploader::connectToHost()
         return false;
     }
 
-    //It seems beneficial to put a wait here. Seems to fix a crash
-    QThread::msleep( 500 );
-
+    //No fixed wait here any more (it was 500 ms): connectedToServerSignal comes
+    //after the server's VERSION reply, so the session is fully set up, and the
+    //thread waited for above has made its connections.
     return true;
 }
 
@@ -109,7 +112,7 @@ void FileUploader::disconnectFromHost()
     for( int i = 0; i < 1000; i++ )
     {
         if( !connectedToHost )   break;
-        QThread::msleep( 10 );
+        QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
 

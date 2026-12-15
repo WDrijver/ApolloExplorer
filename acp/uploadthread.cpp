@@ -88,7 +88,7 @@ void UploadThread::run()
         {
             UNLOCK;
             QThread::yieldCurrentThread();
-            QThread::msleep( 5 );
+            QThread::msleep( 1 );
             continue;
         }
         UNLOCK;
@@ -164,7 +164,7 @@ void UploadThread::run()
                 //submission at 1 chunk / 5ms regardless of window state, i.e. ~6.4MB/s
                 //for 32KB chunks, well below what the link can do.
                 QThread::yieldCurrentThread();
-                QThread::msleep( 5 );
+                QThread::msleep( 1 );
             }
 
 
@@ -184,7 +184,7 @@ void UploadThread::run()
 
         //Reset
         QThread::yieldCurrentThread();
-        QThread::msleep( 5 );
+        QThread::msleep( 1 );
     }
 
     //cleanup

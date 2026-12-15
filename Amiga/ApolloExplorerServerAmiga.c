@@ -16,7 +16,7 @@
 #include "AEDiscoveryThread.h"
 #include "wbicon.h"
 
-UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (14.12.2026)";
+UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (15.12.2026)";
 
 struct Library *SocketBase = NULL;
 
@@ -267,8 +267,10 @@ int main(int argc, char *argv[])
 	//Start listening for new connections
 	while( g_KeepServerRunning )
 	{
-		//We don't want 100% CPU usage
-		Delay( 5 );
+		//We don't want 100% CPU usage.  One tick (20 ms) instead of five: a new
+		//connection (every acp or ash call) waited 50 ms on average here before
+		//it was even accepted.  An accept() that finds nobody costs next to nothing.
+		Delay( 1 );
 
 		//Last-resort exit: allow CTRL-C / Break <task> to bring the server down
 		//cleanly even if no client/Tool is able to talk to us.

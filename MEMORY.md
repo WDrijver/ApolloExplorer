@@ -24,6 +24,17 @@ repository is public, and the hub instructions hold the lab.
   `fix/pkg-no-relocation` with uncommitted changes (Amiga/
   AEDiscoveryThread.c and others): ask Willem before touching it.
 
+## Speed (1.4.7, 2026-12-15)
+
+- Measured with `tests/aebench.py` (protocol level) and acp/ash end to
+  end, on DEV with AROSTCP and v4net.device 3.3. The stack ceilings
+  there are about 8.7 MB/s send and 11.5 MB/s receive (V4 side), so
+  downloads (8.5) are at the limit and uploads (11.7) nearly.
+- Most of the old time went to fixed waits: Delay() polls in the
+  server, 200-500 ms sleeps and 5-10 ms polls in acp/ash. Look for
+  those first before touching the protocol.
+- A 128 KB send buffer made downloads slower than 64 KB on AROSTCP.
+
 ## MTU history (2026-11)
 
 - The V4 could not send IP packets over 1498 bytes, so every server
