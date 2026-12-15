@@ -107,7 +107,7 @@ static volatile BOOL s_StatusProcRunning = FALSE;
 #define TICKS_PER_SECOND	50
 #define SAMPLE_TICKS		TICKS_PER_SECOND		/* look once a second */
 #define RATE_LABEL_TICKS	( 3 * TICKS_PER_SECOND )	/* a new rate in the label at most every 3 s */
-#define LABEL_WIDTH			21	/* every label padded to this, so the icon does not move */
+#define LABEL_WIDTH			14	/* every label padded to this, so the icon does not move */
 #define ACTIVE_HOLD_TICKS	( 2 * TICKS_PER_SECOND )	/* keep an arrow lit 2 s after the last bytes */
 #define ERROR_HOLD_TICKS	( 10 * TICKS_PER_SECOND )	/* show an error for 10 s */
 
@@ -280,6 +280,8 @@ static struct DiskObject *iconForState( AEStatusState_t state )
  * characters, centred under the image) must stay on the screen as well. */
 #define ICON_IMAGE_WIDTH	48
 #define ICON_MARGIN			8
+#define ICON_GAP			5	/* the gap below the title bar (do_CurrentY = ICON_MARGIN / 2) */
+#define ICON_OFFSET_X		(-15)	/* measured: ApolloOS R10 default fonts, 1280x720 */
 
 static void placeIcon( struct DiskObject *icon )
 {
@@ -289,7 +291,7 @@ static void placeIcon( struct DiskObject *icon )
 	{
 		LONG labelWidth = (LONG)screen->RastPort.TxWidth * LABEL_WIDTH;
 		LONG boxWidth = labelWidth > ICON_IMAGE_WIDTH ? labelWidth : ICON_IMAGE_WIDTH;
-		x = screen->Width - ICON_MARGIN - boxWidth + ( boxWidth - ICON_IMAGE_WIDTH ) / 2;
+		x = screen->Width - ICON_GAP - boxWidth - ICON_OFFSET_X;
 		y = ICON_MARGIN / 2;
 		if( x < 0 ) x = NO_ICON_POSITION;
 		UnlockPubScreen( NULL, screen );
@@ -396,10 +398,10 @@ static void statusIconUpdate( void )
 	}else if( receiving && sending )
 	{
 		state = AES_Both;
-		//"In 5.0 / Out 3.1 MB/s": one unit for both
+		//"5.0 + 3.1 MB/s" (in + out; the badge shows both arrows): one unit for both
 		ULONG tenthsIn = (ULONG)( ( (unsigned long long)s_RateIn * 10 + 524288 ) / 1048576 );
 		ULONG tenthsOut = (ULONG)( ( (unsigned long long)s_RateOut * 10 + 524288 ) / 1048576 );
-		snprintf( label, sizeof( label ), "In %lu.%lu / Out %lu.%lu MB/s",
+		snprintf( label, sizeof( label ), "%lu.%lu + %lu.%lu MB/s",
 				  (unsigned long)( tenthsIn / 10 ), (unsigned long)( tenthsIn % 10 ),
 				  (unsigned long)( tenthsOut / 10 ), (unsigned long)( tenthsOut % 10 ) );
 	}else if( receiving )
