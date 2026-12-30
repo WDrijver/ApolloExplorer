@@ -4,11 +4,20 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Status
 
+- Version 1.5.1 (2026-12-30, draft): delete and listing faults in the
+  server, clients that hung or reported success (see `WhatsNew.txt`).
+  Tested on ApolloOS R10 (AROSTCP) and against `tests/mockserver.py`.
 - Version 1.5.0 (2026-12-15): live status AppIcon (PR 19), on top of
   1.4.7 faster transfers (PR 18) and 1.4.6 OS name fix (PR 17), all merged.
   Joined Apollo Projects on 2026-12-12.
 
 ## Open items
+
+- [ ] Test 1.5.1 on AmigaOS 3.2 (delete, odd names, a drawer with 3000
+      files), and the app by hand.
+- [ ] A cancelled or broken upload leaves the part that arrived on the
+      Amiga, under the full name. Delete it, or keep it?
+- [ ] A rename that fails is not reported: the protocol has no answer to it.
 
 - [ ] Test 1.4.6-1.5.0 on AmigaOS 3.9 and 3.2 (other TCP stacks): speed,
       the status icon's look (and the planar fallback on a Workbench without

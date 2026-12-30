@@ -16,7 +16,7 @@
 #include "AEDiscoveryThread.h"
 #include "AEStatusIcon.h"
 
-UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (15.12.2026)";
+UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (30.12.2026)";
 
 struct Library *SocketBase = NULL;
 
