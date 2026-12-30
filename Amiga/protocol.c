@@ -52,7 +52,9 @@ int sendMessage( struct Library *SocketBase, SOCKET clientSocket, ProtocolMessag
 		return INVALID_MESSAGE_TYPE;
 	}
 
-	if( message->length > MAX_MESSAGE_LENGTH )
+	//No upper limit: the listing of a drawer with more than about 1000 files is longer
+	//than MAX_MESSAGE_LENGTH, and the client waited in vain for it
+	if( message->length < sizeof( ProtocolMessage_t ) )
 	{
 		dbglog( "[sendMessage] Invalid message size: %d\n", message->length );
 		return INVALID_MESSAGE_SIZE;

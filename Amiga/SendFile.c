@@ -109,7 +109,7 @@ ProtocolMessage_StartOfFileSend_t *getStartOfFileSend( char *path, FileSendConte
 	}
 
 	//Examine the file in question
-	if( !ExamineFH( context->fileHandle, &context->fileInfoBlock ) )
+	if( !(WORD)ExamineFH( context->fileHandle, &context->fileInfoBlock ) )	//a 16-bit BOOL on ApolloOS
 	{
 		dbglog( "[getStartOfFile] Failed to examine file '%s' for reading.\n", path );
 		return context->startOfFilesendMessage;
