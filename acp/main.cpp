@@ -240,7 +240,8 @@ bool performUpload( QSharedPointer<QSettings> settings, QStringList arguments, b
     });
 
     //Perform the wait
-    fileUploader->startUpload();
+    if( !fileUploader->startUpload() )
+        return false;
     while( !uploadEnded )
     {
         QThread::msleep( 1 );

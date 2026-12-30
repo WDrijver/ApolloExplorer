@@ -25,13 +25,19 @@ FileDownloader::FileDownloader( QString remoteSources, QString localDestination,
     m_Recusive( false ),
     m_CurrentRemotePath( "" ),
     m_CurrentLocalPath( "" ),
-    m_FileMatchPattern( "" )
+    m_FileMatchPattern( "" ),
+    m_DisconnectRequested( false ),
+    m_GettingDirectory( false ),
+    m_Ended( false ),
+    m_Retries( 0 )
 {
     //Setup the signals/slots
     connect( this, &FileDownloader::startDownloadSignal, m_DownloadThread.get(), &DownloadThread::onStartFileSlot );
     connect( m_DownloadThread.get(), &DownloadThread::downloadProgressSignal, this, &FileDownloader::ondownloadProgressSlot );
     connect( m_DownloadThread.get(), &DownloadThread::downloadCompletedSignal, this, &FileDownloader::onDownloadCompletedSlot );
     connect( m_DownloadThread.get(), &DownloadThread::operationTimedOutSignal, this, &FileDownloader::onOperationTimedoutSlot );
+    connect( m_DownloadThread.get(), &DownloadThread::abortedSignal, this, &FileDownloader::onAbortSlot );
+    connect( m_DownloadThread.get(), &DownloadThread::disconnectedFromServerSignal, this, &FileDownloader::onDisconnectedFromServerSlot );
 
     //If the local path is specified as "." or some other relative path, we should try and detirmine the absolute path
     QDir destinationDir( m_LocalDestination );
@@ -58,11 +64,12 @@ bool FileDownloader::connectToHost()
     bool connectedToHost = false;
     bool disconnectedFromHost = false;
 
-    connect( m_DownloadThread.get(), &DownloadThread::connectedToServerSignal, [&]()
+    m_DisconnectRequested = false;
+    QMetaObject::Connection connectedWatch = connect( m_DownloadThread.get(), &DownloadThread::connectedToServerSignal, [&]()
             {
                 connectedToHost = true;
             });
-    connect( m_DownloadThread.get(), &DownloadThread::disconnectedFromServerSignal,[&]( )
+    QMetaObject::Connection disconnectedWatch = connect( m_DownloadThread.get(), &DownloadThread::disconnectedFromServerSignal,[&]( )
             {
                 disconnectedFromHost = true;
             });
@@ -72,13 +79,16 @@ bool FileDownloader::connectToHost()
     m_DownloadThread->onConnectToHostSlot( m_RemoteHost, MAIN_LISTEN_PORTNUMBER );
 
     //Wait for the connection to happen
-    for( int i = 0; i < 1000; i++ )
+    for( int i = 0; i < 5000; i++ )
     {
         if( connectedToHost ) break;
         if( disconnectedFromHost ) break;
         QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
+    //They refer to the local variables above
+    disconnect( connectedWatch );
+    disconnect( disconnectedWatch );
 
     //Did we connect?
     if( !connectedToHost )
@@ -97,8 +107,11 @@ void FileDownloader::disconnectFromHost()
 {
     //We will want to wait for the connection to happen. So we need some tracking for that
     bool connectedToHost = true;
+    m_DisconnectRequested = true;
 
-    connect( m_DownloadThread.get(), &DownloadThread::disconnectFromHostSignal, [&]( )
+    //The real end of the connection, not our request for it: after a reconnect the
+    //late signal of the old connection looked like the end of the new one
+    QMetaObject::Connection disconnectWatch = connect( m_DownloadThread.get(), &DownloadThread::disconnectedFromServerSignal, [&]( )
             {
                 connectedToHost = false;
             });
@@ -113,6 +126,7 @@ void FileDownloader::disconnectFromHost()
         QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
+    disconnect( disconnectWatch );
 
     return;
 }
@@ -127,7 +141,7 @@ bool FileDownloader::startDownload()
     QDir localDestinationDir( m_LocalDestination );
     if( !localDestinationDir.exists() )
     {
-        std::cerr << "The local path " << m_LocalDestination.toStdString() << " doesn't exist" << std::endl;
+        abortDownload( "The local path " + m_LocalDestination + " doesn't exist" );
         return false;
     }
 
@@ -162,6 +176,7 @@ bool FileDownloader::startDownload()
     //Now setup the pattern matching.  If we have a precise file name, that is the pattern we will use.
     //If we don't have a filename or a wildcard, we will assume a wildcard (because the user obviously wanted the whole directory).
     m_FileMatchPattern = lastElement;
+    bool exactName = false;
     if( lastElement.contains( "*" ) || lastElement.contains( "#?" ) )
     {
         //Ok we have a search pattern
@@ -169,6 +184,9 @@ bool FileDownloader::startDownload()
     }else if( lastElement.length() == 0 )
     {
         m_FileMatchPattern = "*";
+    }else
+    {
+        exactName = true;
     }
 
     //We should use this pathToGet as the parent path for relative path calculations later
@@ -179,10 +197,10 @@ bool FileDownloader::startDownload()
 
     //Now get the path in question
     //TODO: What happens when we have a timeout here?
-    QSharedPointer<DirectoryListing> listing = m_DownloadThread->onGetDirectoryListingSlot( pathToGet );
+    QSharedPointer<DirectoryListing> listing = getListing( pathToGet );
     if( listing.isNull() )
     {
-        emit downloadAbortedSignal( "The path couldn't be found" );
+        abortDownload( "The path " + pathToGet + " couldn't be found" );
         return false;
     }
 
@@ -190,11 +208,18 @@ bool FileDownloader::startDownload()
     QRegularExpression wildcardExp = QRegularExpression::fromWildcard( m_FileMatchPattern );
 
     //Add all the files we have to the list
+    bool foundDirectory = false;
     for( auto entry: listing->Entries() )
     {
         DBGLOG << "Examining path " << entry->Path();
 
-        if( m_FileMatchPattern.length() )
+        if( exactName )
+        {
+            //A plain name is no pattern: "[" and "]" are ordinary characters in it.
+            //AmigaDOS does not distinguish upper and lower case.
+            if( entry->Name().compare( m_FileMatchPattern, Qt::CaseInsensitive ) != 0 )
+                continue;
+        }else
         {
             if( !wildcardExp.match( entry->Name() ).hasMatch() )
             {
@@ -205,6 +230,7 @@ bool FileDownloader::startDownload()
 
         if( entry->isDirectory() )
         {
+            foundDirectory = true;
             //Are we recursively searching for files?
             if( m_Recusive )
             {
@@ -223,9 +249,9 @@ bool FileDownloader::startDownload()
     {
         //A specific name that isn't there is an error; an empty directory or a
         //wildcard without matches is not - there was simply nothing to copy.
-        if( m_FileMatchPattern != "*" && !m_FileMatchPattern.contains( "*" ) )
+        if( exactName )
         {
-            emit downloadAbortedSignal( m_CurrentRemotePath + " not found" );
+            abortDownload( m_CurrentRemotePath + ( foundDirectory ? " is a directory (use -r)" : " not found" ) );
             return false;
         }
         std::cerr << "No files or directories found" << std::endl;
@@ -243,8 +269,30 @@ void FileDownloader::setRecursive( bool enabled )
     m_Recusive = enabled;
 }
 
+void FileDownloader::abortDownload( QString reason )
+{
+    //Only the first reason counts, and nothing new may start after it
+    if( m_Ended )
+        return;
+    m_Ended = true;
+    std::cout << std::endl;
+    emit downloadAbortedSignal( reason );
+}
+
+QSharedPointer<DirectoryListing> FileDownloader::getListing( QString remotePath )
+{
+    m_GettingDirectory = true;
+    QSharedPointer<DirectoryListing> listing = m_DownloadThread->onGetDirectoryListingSlot( remotePath );
+    m_GettingDirectory = false;
+    return listing;
+}
+
 void FileDownloader::onDownloadCompletedSlot()
 {
+    if( m_Ended )
+        return;
+    m_Retries = 0;
+
     //Jump to the next line on the console
     std::cout << std::endl;
 
@@ -252,7 +300,9 @@ void FileDownloader::onDownloadCompletedSlot()
     while( m_DownloadList.empty() && !m_RemoteDirectoriesToProcess.empty() )
     {
         //Now process the next directory while ever we still have stuff to process
-        while( !getNextDirectory() && !m_RemoteDirectoriesToProcess.empty() ) {}
+        while( !getNextDirectory() && !m_RemoteDirectoriesToProcess.empty() && !m_Ended ) {}
+        if( m_Ended )
+            return;
 
         //Are we out of things to do?
         if( m_RemoteDirectoriesToProcess.empty() && m_DownloadList.empty() )
@@ -277,6 +327,7 @@ void FileDownloader::onDownloadCompletedSlot()
     m_CurrentLocalPath = localPath;
     m_CurrentRemotePath = remotePath;
     m_DownloadList.remove( localPath );
+    m_FileTimer.start();
     DBGLOG << "Downloading " << remotePath << " to " << localPath;
     emit startDownloadSignal( localPath, remotePath );
 }
@@ -314,12 +365,15 @@ void FileDownloader::ondownloadProgressSlot( quint8 percent, quint64 progressByt
     std::cout << progressBytes/1024 << "KB ";
 
     //Print the current speed
-    std::cout << throughput/1024 << "KB/s";
+    //Averaged over this file: the per-second figure stayed 0 for a whole short file
+    Q_UNUSED( throughput );
+    std::cout << progressBytes * 1000 / 1024 / qMax<qint64>( m_FileTimer.elapsed(), 1 ) << "KB/s";
 }
 
 void FileDownloader::onDisconnectedFromServerSlot()
 {
-
+    if( !m_DisconnectRequested )
+        abortDownload( "The server closed the connection during " + m_CurrentRemotePath );
 }
 
 void FileDownloader::onConnectedToServerSlot()
@@ -334,21 +388,28 @@ void FileDownloader::onDirectoryListingSlot( QSharedPointer<DirectoryListing> li
 
 void FileDownloader::onAbortSlot(QString reason)
 {
-    std::cerr << "The operation was aborted: " << reason.toStdString() << std::endl;
-    emit downloadCompletedSignal();
+    abortDownload( m_CurrentRemotePath + " - " + reason );
 }
 
 void FileDownloader::onOperationTimedoutSlot()
 {
+    //A directory listing that never came is reported by whoever asked for it
+    if( m_Ended || m_GettingDirectory )
+        return;
+
+    //Give up in the end: a server that hangs kept us trying for ever
+    if( ++m_Retries > 2 )
+    {
+        abortDownload( m_CurrentRemotePath + " - the server doesn't answer" );
+        return;
+    }
     std::cout << "Operation timed out." << std::endl << "Reconnecting." << std::endl;
 
     //Try to reconnect
     disconnectFromHost();
     if( !connectToHost() )
     {
-        std::cerr << "Failed to reconnect to host" << std::endl;
-        emit downloadCompletedSignal();
-        emit downloadAbortedSignal( "Failed to reconnet to host." );
+        abortDownload( "Failed to reconnect to host." );
         return;
     }
 
@@ -377,13 +438,17 @@ bool FileDownloader::getNextDirectory()
 
     //Create the needed local directory
     QDir parentDir( localParentDir );
-    parentDir.mkpath( localParentDir );
+    if( !parentDir.mkpath( localParentDir ) )
+    {
+        abortDownload( "Can't create the local directory " + localParentDir );
+        return false;
+    }
 
     //Get the directory listing
-    QSharedPointer<DirectoryListing> listing = m_DownloadThread->onGetDirectoryListingSlot( remotePath );
+    QSharedPointer<DirectoryListing> listing = getListing( remotePath );
     if( listing.isNull() )
     {
-        emit downloadAbortedSignal( "The path " + remotePath + " couldn't be found" );
+        abortDownload( "The path " + remotePath + " couldn't be found" );
         return false;
     }
 

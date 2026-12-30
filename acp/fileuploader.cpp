@@ -33,7 +33,8 @@ FileUploader::FileUploader( QStringList localSources, QString remoteDestination,
     connect( m_UploadThread.get(), &UploadThread::directoryCreationFailedSignal, this, &FileUploader::directoryCreationFailedSlot );
     connect( m_UploadThread.get(), &UploadThread::uploadCompletedSignal, this, &FileUploader::fileUploadCompletedSlot );
     connect( m_UploadThread.get(), &UploadThread::uploadFailedSignal, this, &FileUploader::fileUploadFailedSlot );
-    connect( m_UploadThread.get(), &UploadThread::disconnectFromHostSignal, this, &FileUploader::disconnectedFromServerSlot );
+    connect( m_UploadThread.get(), &UploadThread::disconnectedFromServerSignal, this, &FileUploader::disconnectedFromServerSlot );
+    connect( m_UploadThread.get(), &UploadThread::operationTimedOutSignal, this, &FileUploader::operationTimedOutSlot );
     connect( m_UploadThread.get(), &UploadThread::connectedToServerSignal, this, &FileUploader::connectedToServerSlot );
     connect( m_UploadThread.get(), &UploadThread::uploadProgressSignal, this, &FileUploader::uploadProgressSlot );
     connect( m_UploadThread.get(), &UploadThread::abortedSignal, this, &FileUploader::fileUploadAbortedSlot );
@@ -57,11 +58,12 @@ bool FileUploader::connectToHost()
     bool connectedToHost = false;
     bool disconnectedFromHost = false;
 
-    connect( m_UploadThread.get(), &UploadThread::connectedToServerSignal, [&]()
+    m_DisconnectRequested = false;
+    QMetaObject::Connection connectedWatch = connect( m_UploadThread.get(), &UploadThread::connectedToServerSignal, [&]()
     {
         connectedToHost = true;
     });
-    connect( m_UploadThread.get(), &UploadThread::disconnectedFromServerSignal,[&]( )
+    QMetaObject::Connection disconnectedWatch = connect( m_UploadThread.get(), &UploadThread::disconnectedFromServerSignal,[&]( )
     {
         disconnectedFromHost = true;
     });
@@ -71,13 +73,16 @@ bool FileUploader::connectToHost()
     m_UploadThread->onConnectToHostSlot( m_DestinationHost, MAIN_LISTEN_PORTNUMBER );
 
     //Wait for the connection to happen
-    for( int i = 0; i < 1000; i++ )
+    for( int i = 0; i < 5000; i++ )
     {
         if( connectedToHost ) break;
         if( disconnectedFromHost ) break;
         QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
+    //They refer to the local variables above
+    disconnect( connectedWatch );
+    disconnect( disconnectedWatch );
 
     //Did we connect?
     if( !connectedToHost )
@@ -100,7 +105,9 @@ void FileUploader::disconnectFromHost()
     //We will want to wait for the connection to happen. So we need some tracking for that
     bool connectedToHost = true;
 
-    connect( m_UploadThread.get(), &UploadThread::disconnectFromHostSignal, [&]( )
+    //The real end of the connection, not our request for it: after a reconnect the
+    //late signal of the old connection looked like the end of the new one
+    QMetaObject::Connection disconnectWatch = connect( m_UploadThread.get(), &UploadThread::disconnectedFromServerSignal, [&]( )
     {
         connectedToHost = false;
     });
@@ -115,6 +122,7 @@ void FileUploader::disconnectFromHost()
         QThread::msleep( 1 );
         QCoreApplication::processEvents();
     }
+    disconnect( disconnectWatch );
 
     return;
 }
@@ -198,7 +206,7 @@ bool FileUploader::startUpload()
 
         if( !localPath.exists() )
         {
-            std::cerr << "Path " << localPathInfo.path().toStdString() << " does not exist " << std::endl;
+            std::cerr << "Error: " << nextPath.toStdString() << " does not exist" << std::endl;
             return false;
         }
 
@@ -240,6 +248,10 @@ bool FileUploader::startUpload()
 
                 //Now get the contents of the directory
                 m_FileList.insert( populateFromDirectory( localFilePath, remoteFilePath ) );
+            }else
+            {
+                std::cerr << "Error: " << nextPath.toStdString() << " is a directory (use -r)" << std::endl;
+                return false;
             }
         }else
         {
@@ -281,6 +293,8 @@ void FileUploader::fileUploadCompletedSlot()
     {
         //Go to the next line on the console now
         std::cout << std::endl;
+
+        m_FileTimer.start();
 
         //Now emit the signal to start the upload
         emit startFileSignal( m_CurrentLocalPath, m_CurrentRemotePath );
@@ -338,7 +352,9 @@ void FileUploader::uploadProgressSlot(quint8 percent, quint64 progressBytes, qui
     std::cout << progressBytes/1024 << "KB ";
 
     //Print the current speed
-    std::cout << throughput/1024 << "KB/s";
+    //Averaged over this file: the per-second figure stayed 0 for a whole short file
+    Q_UNUSED( throughput );
+    std::cout << progressBytes * 1000 / 1024 / qMax<qint64>( m_FileTimer.elapsed(), 1 ) << "KB/s";
 }
 
 void FileUploader::connectedToServerSlot()
@@ -351,6 +367,11 @@ void FileUploader::disconnectedFromServerSlot()
     //Did the server throw us out or did we disconenct ourselves?
     if( !m_DisconnectRequested )
         emit  uploadAbortedSignal( "Disconnected from server" );
+}
+
+void FileUploader::operationTimedOutSlot()
+{
+    emit uploadAbortedSignal( "The server doesn't answer any more, during upload of " + m_CurrentRemotePath );
 }
 
 void FileUploader::directoryCreationCompletesSlot()

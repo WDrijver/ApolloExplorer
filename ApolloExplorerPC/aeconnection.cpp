@@ -9,12 +9,14 @@
 #include "AEUtils.h"
 
 #define INPUT_BUFFER_SIZE 0x20000
+#define MAX_INPUT_MESSAGE 0x4000000  //64 MB: no real message comes near this
 
 AEConnection::AEConnection(QObject *parent) :
     QObject(parent),
     m_Socket(),
     m_RawSocketModeActive( false ),
     m_IncomingMessageBuffer( nullptr ),
+    m_IncomingBufferSize( INPUT_BUFFER_SIZE ),
     m_TotalBytesRead( 0 ),
     m_TotalBytesLeftToRead( 0 ),
     m_OutgoingByteCount( 0 ),
@@ -125,7 +127,7 @@ void AEConnection::onConnectedSlot()
     //Reset the book keeping
     m_TotalBytesLeftToRead = 0;
     m_TotalBytesRead = 0;
-    memset( m_IncomingMessageBuffer, 0, INPUT_BUFFER_SIZE );
+    memset( m_IncomingMessageBuffer, 0, m_IncomingBufferSize );
 
     //Inform our owner of the new state
     emit connectedToHostSignal();
@@ -156,7 +158,7 @@ void AEConnection::onReadReadySlot()
         //qDebug() << "New message arrived.";
 
         //Clear out the memory
-        memset( m_IncomingMessageBuffer, 0, INPUT_BUFFER_SIZE );
+        memset( m_IncomingMessageBuffer, 0, m_IncomingBufferSize );
         m_TotalBytesRead = 0;
 
         //We really want to wait until we have the full header
@@ -220,7 +222,32 @@ void AEConnection::onReadReadySlot()
         m_IncomingMessageBuffer->length = qFromBigEndian<quint32>( m_IncomingMessageBuffer->length );
 
         //Reset book keeping
-        m_TotalBytesLeftToRead = m_IncomingMessageBuffer->length - m_TotalBytesRead;
+        //The listing of a large directory is longer than the buffer: make room.  A
+        //length that can't be right means we lost track of the stream.
+        quint32 messageLength = m_IncomingMessageBuffer->length;
+        if( messageLength < m_TotalBytesRead || messageLength > MAX_INPUT_MESSAGE )
+        {
+            DBGLOG << "Impossible message length " << messageLength << ".  Aborting.";
+            m_TotalBytesRead = 0;
+            m_Socket.disconnectFromHost();
+            return;
+        }
+        if( messageLength >= m_IncomingBufferSize )
+        {
+            ProtocolMessage_t *biggerBuffer = static_cast<ProtocolMessage_t*>( calloc( 1, messageLength + 1 ) );
+            if( !biggerBuffer )
+            {
+                m_TotalBytesRead = 0;
+                m_Socket.disconnectFromHost();
+                return;
+            }
+            memcpy( biggerBuffer, m_IncomingMessageBuffer, m_TotalBytesRead );
+            free( m_IncomingMessageBuffer );
+            m_IncomingMessageBuffer = biggerBuffer;
+            m_IncomingBufferSize = messageLength + 1;
+        }
+
+        m_TotalBytesLeftToRead = messageLength - m_TotalBytesRead;
     }
 
     //Read what bytes we have left
@@ -250,7 +277,7 @@ void AEConnection::onReadReadySlot()
     //Now reset the book keeping ready for the next message
     m_TotalBytesLeftToRead = 0;
     m_TotalBytesRead = 0;
-    memset( m_IncomingMessageBuffer, 0, INPUT_BUFFER_SIZE );
+    memset( m_IncomingMessageBuffer, 0, m_IncomingBufferSize );
 
     //If there are still bytes to read on the socket, call this function again
     if( m_Socket.bytesAvailable() > 0 )

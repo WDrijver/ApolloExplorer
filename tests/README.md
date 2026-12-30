@@ -1,6 +1,6 @@
 # ApolloExplorer tests
 
-Two tools, Python 3 standard library only:
+Four tools, Python 3 standard library only:
 
 - **`aetest.py`**: test and stress harness. It speaks the wire protocol
   directly, so a failure is a server or network problem, not a client one.
@@ -9,6 +9,12 @@ Two tools, Python 3 standard library only:
 - **`mockserver.py`**: a stand-in for the Amiga server, with fault options
   (`--fragment`, `--ping-every`, `--latency`, `--close-after`), for testing
   the PC clients and `aetest.py` without a V4.
+
+- **`acptest.py`**: runs the real `acp` against the mock: empty files, odd
+  names, trees, and a server that refuses, breaks off or falls silent.  Checks
+  the files, the exit code, and that acp ends.
+- **`guitest.py`** with `guitest/`: the same for the app's upload and download
+  dialogs, without a screen.
 
 ## Against a V4
 
@@ -38,3 +44,11 @@ tests/aetest.py --host 127.0.0.1 clients --ash path/to/ash --acp path/to/acp
 
 The mock listens on 127.0.0.1:30302, the port the clients use, so stop the
 GUI or any other local server first.
+
+```sh
+tests/acptest.py path/to/acp
+mkdir b && cd b && qmake ../tests/guitest/guitest.pro && make && cd ..
+tests/guitest.py b/guitest
+```
+
+Both start their own mock.

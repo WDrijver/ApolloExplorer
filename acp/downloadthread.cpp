@@ -202,6 +202,9 @@ QSharedPointer<DirectoryListing> DownloadThread::onGetDirectoryListingSlot( QStr
     //Set the operational state
     m_OperationState=GETTING_DIRECTORY;
 
+    //Forget the last listing: after a failure it was returned again
+    m_DirectoryListing.clear();
+
     //Now get a list of the remote files
     quint32 waitTime = 60000;  //Wait up to 120 seconds.  Note:  This is not over doing it.  I have seen WB take 60 seconds to get a directory list of BeneathASteelSky for the CD32.  We will take longer.
     //Wait on the reply with a timeout
@@ -210,6 +213,7 @@ QSharedPointer<DirectoryListing> DownloadThread::onGetDirectoryListingSlot( QStr
     QEventLoop loop;
     connect( this, &DownloadThread::directoryListingReceivedSignal, &loop, &QEventLoop::quit );
     connect( m_ProtocolHandler, &ProtocolHandler::failedSignal, &loop, &QEventLoop::quit );
+    connect( this, &DownloadThread::disconnectedFromServerSignal, &loop, &QEventLoop::quit );
     connect( &timer, &QTimer::timeout, &loop, &QEventLoop::quit );
     timer.start( waitTime );
     emit getRemoteDirectorySignal( remotePath );
@@ -243,6 +247,7 @@ void DownloadThread::onDisconnectedFromHostSlot()
     LOCK;
     DBGLOG << "Download thread disconnected to server.";
     m_ConnectionState=DISCONNECTING;
+    cleanup();      //whatever was under way is lost; the next file counts from 0
     emit disconnectedFromServerSignal();
 }
 
@@ -289,6 +294,7 @@ void DownloadThread::onStartOfFileSendSlot(quint64 fileSize, quint32 numberOfChu
         DBGLOG << "File " << m_LocalFile.fileName() << " is zero bytes in size";
         cleanup();
         emit downloadCompletedSignal();
+        return;
     }
 
     //Otherwise we are ok
@@ -303,13 +309,16 @@ void DownloadThread::onStartOfFileSendSlot(quint64 fileSize, quint32 numberOfChu
 void DownloadThread::onFileChunkSlot(quint32 chunkNumber, quint32 bytes, QByteArray chunk)
 {
     LOCK;
+    //Chunks still under way after a cancel or an error
+    if( !m_LocalFile.isOpen() )
+        return;
+
     //If the number of bytes is empty, something went wrong
     if( bytes == 0 )
     {
         DBGLOG << "The server said the file can't be downloaded mid download.";
-        emit stopOperationTimerSignal();
-        emit abortedSignal( "Something went wrong on the server side." );
         cleanup();
+        emit abortedSignal( "Something went wrong on the server side." );
         return;
     }
 
@@ -319,9 +328,13 @@ void DownloadThread::onFileChunkSlot(quint32 chunkNumber, quint32 bytes, QByteAr
 
     //Otherwise we need to write this to the disk
     m_CurrentChunk = chunkNumber;
-    if( chunk.size() )
+    if( chunk.size() && m_LocalFile.write( chunk ) != chunk.size() )
     {
-        m_LocalFile.write( chunk );
+        //Disk full, for example
+        QString errorMessage = m_LocalFile.errorString();
+        onCancelDownloadSlot();
+        emit abortedSignal( errorMessage );
+        return;
     }
 
     //Update the progress
@@ -340,7 +353,18 @@ void DownloadThread::onFileChunkSlot(quint32 chunkNumber, quint32 bytes, QByteAr
     //Are we done?
     if( m_CurrentChunk == ( m_FileChunks - 1 ) )
     {
+        //Is it all there, and on the disk?
+        QString errorMessage;
+        if( m_ProgressBytes != m_FileSize )
+            errorMessage = QString( "Received %1 of %2 bytes." ).arg( m_ProgressBytes ).arg( m_FileSize );
+        else if( !m_LocalFile.flush() )
+            errorMessage = m_LocalFile.errorString();
         cleanup();
+        if( !errorMessage.isEmpty() )
+        {
+            emit abortedSignal( errorMessage );
+            return;
+        }
         emit downloadCompletedSignal();
     }
 }
@@ -376,4 +400,8 @@ void DownloadThread::cleanup()
     m_FileChunks = 0;
     m_CurrentChunk = 0;
     m_OperationState=IDLE;
+
+    //Nothing is under way any more.  Without this the timer of the last file could
+    //expire during a slow directory listing and start that file again.
+    emit stopOperationTimerSignal();
 }

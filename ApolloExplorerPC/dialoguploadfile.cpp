@@ -19,7 +19,9 @@ DialogUploadFile::DialogUploadFile(QWidget *parent) :
     m_UploadList( ),
     m_UploadRetryList( ),
     m_CurrentLocalFilePath( "" ),
-    m_CurrentRemoteFilePath( "" )
+    m_CurrentRemoteFilePath( "" ),
+    m_LostConnections( 0 ),
+    m_Connected( false )
 {
     ui->setupUi(this);
 
@@ -34,11 +36,17 @@ DialogUploadFile::DialogUploadFile(QWidget *parent) :
     connect( &m_UploadThread, &UploadThread::directoryCreationCompletedSignal, this, &DialogUploadFile::onStartNextDirectoryCreationSlot );
     connect( &m_UploadThread, &UploadThread::directoryCreationFailedSignal, this, &DialogUploadFile::onDirectoryCreateFailedSlot );
     connect( &m_UploadThread, &UploadThread::operationTimedOutSignal, this, &DialogUploadFile::onOperationTimedOutSlot );
+    connect( &m_UploadThread, &UploadThread::disconnectedFromServerSignal, this, &DialogUploadFile::onDisconnectedFromHostSlot );
     connect( this, &DialogUploadFile::createDirectorySignal, &m_UploadThread, &UploadThread::onCreateDirectorySlot );
 
     //Gui signal slots
     connect( ui->buttonBoxCancel, &QDialogButtonBox::rejected, this, &DialogUploadFile::onCancelButtonReleasedSlot );
 
+
+    //Give up when the server doesn't come back
+    m_ReconnectTimer.setSingleShot( true );
+    m_ReconnectTimer.setInterval( 15000 );
+    connect( &m_ReconnectTimer, &QTimer::timeout, this, [this]() { if( !m_Connected ) giveUp( "The connection was lost and the server doesn't answer" ); } );
 
     //Set the window title
     this->setWindowTitle( "Upload" );
@@ -65,18 +73,19 @@ void DialogUploadFile::connectToHost(QHostAddress host, quint16 port)
 void DialogUploadFile::disconnectFromhost()
 {
     //qDebug() << "Disconnecting to server.";
+    cleanup();      //First, so that the disconnect doesn't look like a lost connection
     m_UploadThread.onDisconnectFromHostRequestedSlot();
-    cleanup();
     resetDialog();
 }
 
 void DialogUploadFile::startUpload( QSharedPointer<DirectoryListing> remotePath, QStringList localPaths)
 {
-    if( m_UploadList.size() > 0 )
+    if( m_UploadList.size() > 0 || !m_CurrentRemoteFilePath.isEmpty() )
         return; //Sorry, but we are already uploading
 
     //Set the window title and retry count
     m_RetryCount = RETRY_COUNT;
+    m_LostConnections = 0;
     this->setWindowTitle( "Uploading...." );
     ui->progressBar->setValue( 0 );
     ui->labelFilesRemaining->setText( "Files remaing: - ");
@@ -211,7 +220,9 @@ void DialogUploadFile::resetDialog()
 
 void DialogUploadFile::onCancelButtonReleasedSlot()
 {
-    //Signal a cancel to the upload thread
+    //Stop the file that is on its way: it went on behind the hidden window and
+    //kept the next upload from starting
+    m_UploadThread.onCancelUploadSlot();
     resetDialog();
     cleanup();
     hide();
@@ -221,10 +232,16 @@ void DialogUploadFile::onConnectedToHostSlot()
 {
     DBGLOG << "Upload thread Connected.";
 
-    connect( &m_UploadThread, &UploadThread::disconnectedFromServerSignal, this, &DialogUploadFile::onDisconnectedFromHostSlot );
+    m_Connected = true;
+    m_ReconnectTimer.stop();
 
-    //Do we have tasks to continue?
-    if( m_UploadList.count() )
+    //Do we have tasks to continue?  Also when the file under way was the last one.
+    requeueCurrent();
+    if( m_RemoteDirectories.count() )
+    {
+        onStartNextDirectoryCreationSlot();
+    }
+    else if( m_UploadList.count() )
     {
         DBGLOG << "Restarting upload.";
         ui->labelUpload->setText( "Restarting upload." );
@@ -235,7 +252,43 @@ void DialogUploadFile::onConnectedToHostSlot()
 void DialogUploadFile::onDisconnectedFromHostSlot()
 {
     DBGLOG << "Upload thread disconnected.";
-    connect( &m_UploadThread, &UploadThread::disconnectedFromServerSignal, this, &DialogUploadFile::onDisconnectedFromHostSlot );
+    m_Connected = false;
+
+    //Nothing under way?  Then there is nothing to rescue.
+    if( m_CurrentRemoteFilePath.isEmpty() )
+        return;
+
+    //Connect again and do the current file again, but not for ever
+    if( ++m_LostConnections > 3 )
+    {
+        m_UploadThread.onConnectToHostSlot( m_Host, m_Port );
+        giveUp( "The connection was lost again and again" );
+        return;
+    }
+    ui->labelUpload->setText( "Connection lost.  Retrying....." );
+    requeueCurrent();
+    m_ReconnectTimer.start();
+    m_UploadThread.onConnectToHostSlot( m_Host, m_Port );
+}
+
+void DialogUploadFile::requeueCurrent()
+{
+    //No local path means that we were creating a directory
+    if( m_CurrentRemoteFilePath.isEmpty() )
+        return;
+    if( m_CurrentLocalFilePath.isEmpty() )
+        m_RemoteDirectories.push_front( m_CurrentRemoteFilePath );
+    else
+        m_UploadList.push_front( QPair<QString,QString>( m_CurrentLocalFilePath, m_CurrentRemoteFilePath ) );
+    m_CurrentLocalFilePath.clear();
+    m_CurrentRemoteFilePath.clear();
+}
+
+void DialogUploadFile::giveUp( QString reason )
+{
+    if( m_CurrentRemoteFilePath.isEmpty() && m_UploadList.size() )
+        m_CurrentRemoteFilePath = m_UploadList.front().second;
+    onAbortedSlot( reason );
 }
 
 void DialogUploadFile::onStartNextFileUploadSlot()
@@ -252,9 +305,22 @@ void DialogUploadFile::onStartNextFileUploadSlot()
             m_RetryCount--;
         }else
         {
-            //We are done
+            //We are done, but say so when some files never made it
+            QStringList failedFiles;
+            for( const auto &failed : m_UploadRetryList )
+                failedFiles.append( failed.second );
+            cleanup();
             resetDialog();
             hide();
+            if( failedFiles.size() )
+            {
+                QMessageBox errorBox( QMessageBox::Critical,
+                                      QStringLiteral( "Error Uploading file" ),
+                                      QStringLiteral( "These files could not be uploaded completely:\n" ) + failedFiles.join( '\n' ),
+                                      QMessageBox::Ok,
+                                      this );
+                errorBox.exec();
+            }
             emit allFilesUploadedSignal();
             return;
         }
@@ -293,6 +359,7 @@ void DialogUploadFile::onStartNextDirectoryCreationSlot()
     ui->labelUpload->setText( "Creating Directory: " + m_CurrentRemoteFilePath );
 
     //Get the next directory to create
+    m_CurrentLocalFilePath.clear();
     m_CurrentRemoteFilePath = m_RemoteDirectories.front();
     m_RemoteDirectories.pop_front();
     emit createDirectorySignal( m_CurrentRemoteFilePath );
@@ -314,6 +381,10 @@ void DialogUploadFile::onDirectoryCreateFailedSlot( QString message )
 void DialogUploadFile::onUploadFailedSlot( UploadThread::UploadFailureType type )
 {
     Q_UNUSED( type )
+    //The answer to a file that was cancelled in the meantime
+    if( m_CurrentLocalFilePath.isEmpty() )
+        return;
+
     //Now we should reschedule the upload
     m_UploadRetryList.append( QPair<QString,QString>( m_CurrentLocalFilePath, m_CurrentRemoteFilePath ) );
     DBGLOG << "Adding file " << m_CurrentLocalFilePath << " to the retry list.";
@@ -349,16 +420,14 @@ void DialogUploadFile::onOperationTimedOutSlot()
     //If we are uploading, we should reconnect and then reschedule the current upload
     DBGLOG << "Reconnecting";
     ui->labelUpload->setText( "Operation timed out.  Retrying....." );
-    disconnect( &m_UploadThread, &UploadThread::disconnectedFromServerSignal, this, &DialogUploadFile::onDisconnectedFromHostSlot );
-    m_UploadThread.onDisconnectFromHostRequestedSlot();
-    m_UploadThread.onConnectToHostSlot( m_Host, m_Port );
 
-    //Now we should reschedule the upload
-    m_UploadRetryList.append( QPair<QString,QString>( m_CurrentLocalFilePath, m_CurrentRemoteFilePath ) );
+    //onDisconnectedFromHostSlot() connects again and reschedules the upload
+    m_UploadThread.onDisconnectFromHostRequestedSlot();
 }
 
 void DialogUploadFile::cleanup()
 {
+    m_ReconnectTimer.stop();
     m_RemoteDirectories.clear();
     m_UploadList.clear();
     m_UploadRetryList.clear();

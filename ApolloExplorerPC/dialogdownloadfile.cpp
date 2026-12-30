@@ -23,12 +23,12 @@ DialogDownloadFile::DialogDownloadFile(QWidget *parent) :
     m_Mutex(),
     m_FilesToOpen( ),
     m_OperationState( IDLE ),
-    m_ConnectionState( DISCONNECTED )
+    m_ConnectionState( DISCONNECTED ),
+    m_Retries( 0 )
 {
     ui->setupUi(this);
 
     //Signals and Slots
-    connect( &m_DownloadThread, &DownloadThread::connectToHostSignal, this, &DialogDownloadFile::onConnectedToHostSlot );
     connect( this, &DialogDownloadFile::startDownloadSignal, &m_DownloadThread, &DownloadThread::onStartFileSlot );
     connect( &m_DownloadThread, &DownloadThread::abortedSignal, this, &DialogDownloadFile::onAbortedSlot );
     connect( &m_DownloadThread, &DownloadThread::connectedToServerSignal, this, &DialogDownloadFile::onConnectedToHostSlot );
@@ -41,6 +41,11 @@ DialogDownloadFile::DialogDownloadFile(QWidget *parent) :
 
     //Gui signal slots
     connect( ui->buttonBox, &QDialogButtonBox::rejected, this, &DialogDownloadFile::onCancelButtonReleasedSlot );
+
+    //Give up when the server doesn't come back
+    m_ReconnectTimer.setSingleShot( true );
+    m_ReconnectTimer.setInterval( 15000 );
+    connect( &m_ReconnectTimer, &QTimer::timeout, this, &DialogDownloadFile::onReconnectFailedSlot );
 
     //Set the windows title
     this->setWindowTitle( "Download" );
@@ -140,7 +145,10 @@ void DialogDownloadFile::startDownload(QList<QSharedPointer<DirectoryListing> > 
                                       this );
                 errorBox.exec();
                 resetDownloadDialog();
-                emit singleFileDownloadCompletedSignal();
+                m_FilesToOpen.clear();
+                m_OperationState = IDLE;
+                emit allFilesDownloaded();
+                return;
             }
         }
     }
@@ -245,6 +253,10 @@ void DialogDownloadFile::onCancelButtonReleasedSlot()
     hide();
     m_OperationState=IDLE;
     m_DownloadThread.onCancelDownloadSlot();
+    m_ReconnectTimer.stop();
+    m_CurrentLocalFile.clear();
+    m_CurrentRemoteFile.clear();
+    m_FilesToOpen.clear();      //The file is incomplete: don't open it
     m_DownloadCompletionWaitCondition.notify_all();
 
     emit allFilesDownloaded();
@@ -255,6 +267,10 @@ void DialogDownloadFile::onAbortedSlot( QString reason )
 {
     LOCK;
     DBGLOG << "Download aborted";
+    m_ReconnectTimer.stop();
+    m_CurrentLocalFile.clear();
+    m_CurrentRemoteFile.clear();
+    m_FilesToOpen.clear();      //The file is incomplete: don't open it
     QMessageBox errorBox( QMessageBox::Critical,
                           QStringLiteral( "Download Aborted." ),
                           QStringLiteral( "The server aborted the download with: " ) + reason,
@@ -271,9 +287,18 @@ void DialogDownloadFile::onAbortedSlot( QString reason )
 void DialogDownloadFile::onSingleFileDownloadCompletedSlot()
 {
     LOCK;
+    m_Retries = 0;
+    startNextFile();
+}
+
+void DialogDownloadFile::startNextFile()
+{
     //Do we have any more files to donload?
     if( m_DownloadList.isEmpty() )
     {
+        m_CurrentLocalFile.clear();
+        m_CurrentRemoteFile.clear();
+
         //Looks like we are done
         resetDownloadDialog();
         hide();
@@ -336,7 +361,14 @@ void DialogDownloadFile::onOperationTimedoutSlot()
     ui->labelDownload->setText( "Operation timed out.   Restarting download." );
     ui->progressBar->setValue( 0 );
 
-    //If we were downloading, requeue the current file
+    //Close the connection.  onDisconnectedFromHostSlot() makes the new one
+    DBGLOG << "Disconencting";
+    m_DownloadThread.onDisconnectFromHostRequestedSlot();
+}
+
+void DialogDownloadFile::requeueCurrentFile()
+{
+    //If we were downloading, the current file has to be done again
     if( m_OperationState == DOWNLOADING_FILES && m_CurrentLocalFile.length() > 0 )
     {
         DBGLOG << "Requing file " << m_CurrentRemoteFile << " for download";
@@ -345,12 +377,12 @@ void DialogDownloadFile::onOperationTimedoutSlot()
         m_CurrentLocalFile = "";
         m_DownloadList.push_front( file );
     }
+}
 
-    //We should disconnect, reconnect and restart the download process
-    DBGLOG << "Disconencting";
-    m_DownloadThread.onDisconnectFromHostRequestedSlot();
-    DBGLOG << "Reconnecting";
-    m_DownloadThread.onConnectToHostSlot( m_Host, m_Port );
+void DialogDownloadFile::onReconnectFailedSlot()
+{
+    if( m_OperationState == DOWNLOADING_FILES && m_ConnectionState != CONNECTED )
+        onAbortedSlot( "The connection was lost and the server doesn't answer." );
 }
 
 void DialogDownloadFile::resetDownloadDialog()
@@ -449,13 +481,15 @@ QList<QPair<QString, QString> > DialogDownloadFile::prepareDownload(QString loca
 void DialogDownloadFile::onConnectedToHostSlot()
 {
     m_ConnectionState=CONNECTED;
+    m_ReconnectTimer.stop();
 
     //If we were in the middle of a download previously, then we should restart the download
     if( m_OperationState == DOWNLOADING_FILES )
     {
         DBGLOG << "Restarting download";
         ui->labelDownload->setText( "Restarting download." );
-        onSingleFileDownloadCompletedSlot();
+        requeueCurrentFile();
+        startNextFile();
     }
 }
 
@@ -466,9 +500,18 @@ void DialogDownloadFile::onDisconnectedFromHostSlot()
     m_ConnectionState=DISCONNECTED;
     m_DownloadCompletionWaitCondition.notify_all();
 
-    //If we were in the middle of a download, restart
-    if( m_OperationState != IDLE )
-        onOperationTimedoutSlot();
-    else
-        m_DownloadThread.onConnectToHostSlot( m_Host, m_Port );
+    //If we were in the middle of a download, do the current file again, but not for ever
+    if( m_OperationState == DOWNLOADING_FILES )
+    {
+        if( ++m_Retries > 3 )
+        {
+            QString remoteFile = m_CurrentRemoteFile;
+            m_DownloadThread.onConnectToHostSlot( m_Host, m_Port );
+            onAbortedSlot( "The connection was lost again and again during " + remoteFile );
+            return;
+        }
+        requeueCurrentFile();
+        m_ReconnectTimer.start();
+    }
+    m_DownloadThread.onConnectToHostSlot( m_Host, m_Port );
 }

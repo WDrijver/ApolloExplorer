@@ -1,6 +1,7 @@
 #ifndef DIALOGUPLOADFILE_H
 #define DIALOGUPLOADFILE_H
 
+#include <QTimer>
 #include <QDialog>
 #include <QTimer>
 #include <QDebug>
@@ -32,6 +33,8 @@ public:
 private:
     QList<QPair<QString,QString>> createRemoteDirectoryStructure( QString localPath, QString remotePath, bool& error );
     void resetDialog();
+    void requeueCurrent();
+    void giveUp( QString reason );
 
 public slots:
     void onCancelButtonReleasedSlot();
@@ -67,6 +70,9 @@ private:
     quint32 m_RetryCount;
     QString m_CurrentLocalFilePath;
     QString m_CurrentRemoteFilePath;
+    int m_LostConnections;
+    bool m_Connected;
+    QTimer m_ReconnectTimer;
 };
 
 #endif // DIALOGUPLOADFILE_H
