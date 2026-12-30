@@ -1,6 +1,7 @@
 #ifndef DIALOGDOWNLOADFILE_H
 #define DIALOGDOWNLOADFILE_H
 
+#include <QTimer>
 #include <QDialog>
 #include <QTimer>
 #include <QDebug>
@@ -68,6 +69,7 @@ public slots:
     void onAllFileDownloadsCompletedSlot();
     void onProgressUpdate( quint8 procent, quint64 bytes, quint64 throughput );
     void onOperationTimedoutSlot();
+    void onReconnectFailedSlot();
 
 signals:
     void singleFileDownloadCompletedSignal();
@@ -77,6 +79,8 @@ signals:
 
 private:
     void resetDownloadDialog();
+    void startNextFile();
+    void requeueCurrentFile();
     QList<QPair<QString,QString>> prepareDownload( QString localPath, QString remotePath, bool &error );
 
 private:
@@ -93,6 +97,8 @@ private:
     quint16 m_Port;
     QString m_CurrentLocalFile;
     QString m_CurrentRemoteFile;
+    int m_Retries;              //of the current file, after a lost connection
+    QTimer m_ReconnectTimer;
 };
 
 #endif // DIALOGDOWNLOADFILE_H

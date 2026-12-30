@@ -4,6 +4,7 @@
 #include "uploadthread.h"
 
 #include <memory>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QHostAddress>
 
@@ -35,6 +36,7 @@ public slots:
     void uploadProgressSlot( quint8 percentPercent, quint64 progressBytes, quint64 thoughput );
     void connectedToServerSlot();
     void disconnectedFromServerSlot();
+    void operationTimedOutSlot();
     void directoryCreationCompletesSlot();
     void directoryCreationFailedSlot( QString message );
 
@@ -49,6 +51,7 @@ private:
     QString m_CurrentRemotePath;
     bool m_Recursive;
     bool m_DisconnectRequested;
+    QElapsedTimer m_FileTimer;
 };
 
 #endif // FILEUPLOADER_H

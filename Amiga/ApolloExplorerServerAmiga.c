@@ -16,7 +16,7 @@
 #include "AEDiscoveryThread.h"
 #include "AEStatusIcon.h"
 
-UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (15.12.2026)";
+UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (30.12.2026)";
 
 struct Library *SocketBase = NULL;
 
@@ -69,6 +69,38 @@ static BOOL waitForAck( struct MsgPort *replyPort, struct Message *expected, ULO
 }
 
 /*****************************************************************************/
+
+//Answer everything on the message port.  Used while shutting down: the port is still
+//public then, and an ApolloExplorerTool that wrote to it waited for ever.
+static void answerWaitingMessages( void )
+{
+	struct Message *message;
+	while( g_AEServerMessagePort != NULL && ( message = GetMsg( g_AEServerMessagePort ) ) )
+	{
+		if( message->mn_ReplyPort == g_AEServerMessagePort )
+			continue;
+		if( message->mn_ReplyPort != NULL && message->mn_Node.ln_Type == NT_MESSAGE )
+		{
+			message->mn_Node.ln_Type = NT_REPLYMSG;
+			ReplyMsg( message );
+		}
+	}
+}
+
+//Is another server running?  Two at a time took each other's connections.  One that
+//is shutting down gets the time to finish.
+static BOOL isAlreadyRunning( void )
+{
+	for( int i = 0; i < 60; i++ )
+	{
+		Forbid();
+		struct MsgPort *port = FindPort( (STRPTR)g_MessagePortName );
+		Permit();
+		if( port == NULL ) return FALSE;
+		Delay( 10 );
+	}
+	return TRUE;
+}
 
 #define ARGS_TEMPLATE "NAME/K,NOICON/s"
 BOOL readArguments( )
@@ -128,6 +160,12 @@ int main(int argc, char *argv[])
 
 	//Read the arguments passed at the CMD
 	readArguments();
+
+	if( isAlreadyRunning() )
+	{
+		printf( "ApolloExplorer server is already running.\n" );
+		return 5;
+	}
 
 	//Initialise the client thread list
 	initialiseClientThreadList();
@@ -401,6 +439,7 @@ int main(int argc, char *argv[])
 				dbglog( "[master] All child threads have ended.\n" );
 			}
 			if( remaining <= 0 ) break;
+			answerWaitingMessages();
 			if( drainTicks == 0 )
 			{
 				dbglog( "[master] Timeout waiting for %ld child thread(s); forcing shutdown.\n", remaining );
@@ -422,7 +461,10 @@ int main(int argc, char *argv[])
 	dbglog( "[master] Removing message port.\n" );
 	if( g_AEServerMessagePort != NULL )
 	{
+		Forbid();
 		RemPort( g_AEServerMessagePort );
+		Permit();
+		answerWaitingMessages();
 		DeleteMsgPort( g_AEServerMessagePort );
 		g_AEServerMessagePort = NULL;
 	}

@@ -861,14 +861,10 @@ static void clientThreadBody()
 				ProtocolMessageGetDirectoryList_t *getDir = (ProtocolMessageGetDirectoryList_t*)message;
 				char dirPath[ MAX_FILEPATH_LENGTH ] __attribute__((aligned(4)));
 				memset( dirPath, 0, sizeof( dirPath ) );
-				memcpy( dirPath, getDir->path, getDir->length );
-
-				//Sanity check
-				if( strlen( dirPath ) == 0 || dirPath[ MAX_FILEPATH_LENGTH - 1 ] != 0 )
-				{
-					dbglog( "[child] Ignoring invalid path in GET_DIR_LIST request.\n" );
-					break;;
-				}
+				//The length comes from the network: a wrong one wrote over the stack.
+				//A path that doesn't fit stays empty, and that gets the error below.
+				if( getDir->length < sizeof( dirPath ) )
+					memcpy( dirPath, getDir->path, getDir->length );
 
 				dbglog( "[child] Directory list for '%s' (%d bytes long) Requested.\n", getDir->path, getDir->length );
 

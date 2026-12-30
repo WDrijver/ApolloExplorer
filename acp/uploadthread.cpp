@@ -128,8 +128,17 @@ void UploadThread::run()
             if( m_InflightChunks.size() < static_cast<int>( m_MaxInflightChunks ) )
             {
                 //Send the next file chunk
+                qint64 readResult = m_LocalFile.read( nextFileChunk->chunk, FILE_CHUNK_SIZE );
+                if( readResult < 0 )
+                {
+                    QString errorMessage = m_LocalFile.errorString();
+                    UNLOCK;
+                    onCancelUploadSlot();
+                    emit abortedSignal( errorMessage );
+                    break;
+                }
                 m_InflightChunks.append( m_CurrentChunk );
-                quint32 bytesRead = m_LocalFile.read( nextFileChunk->chunk, FILE_CHUNK_SIZE );
+                quint32 bytesRead = readResult;
                 quint32 messageSize = sizeof( *nextFileChunk );
                 if( bytesRead < FILE_CHUNK_SIZE )
                 {
@@ -217,6 +226,7 @@ void UploadThread::onCreateDirectorySlot( QString remotePath )
 
     //Create the directory
     emit createDirectorySignal( remotePath );
+    emit startUploadTimeoutTimerSignal();
 
     //we are done
     return;
@@ -343,6 +353,10 @@ void UploadThread::onFileChunkReceivedSlot(quint32 chunkNumber)
 
 void UploadThread::onFilePutConfirmedSlot(quint32 sizeWritten)
 {
+    //The answer to a file that was cancelled in the meantime
+    if( m_JobType != JT_UPLOAD )
+        return;
+
     //Stop the upload timeout timer
     emit stopUploadTimeoutTimerSignal();
 
@@ -370,6 +384,7 @@ void UploadThread::onConnectedToHostSlot()
 void UploadThread::onDisconnectedFromHostSlot()
 {
     m_Connected = false;
+    cleanup();      //whatever was under way is lost; the next file may start
     DBGLOG << "Uploadthread disconnected to server.";
     emit stopUploadTimeoutTimerSignal();
     emit disconnectedFromServerSignal();
@@ -417,6 +432,7 @@ void UploadThread::onAcknowledgeSlot(quint8 responseCode)
     //If we creating directories, we should signal this as being successful
     if( m_JobType == JT_MKDIR )
     {
+        emit stopUploadTimeoutTimerSignal();
         if( m_AcknowledgeState == ProtocolHandler::AS_SUCCESS ) emit directoryCreationCompletedSignal();
         else emit directoryCreationFailedSignal( errorMessage );
         return;

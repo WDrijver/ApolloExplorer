@@ -12,7 +12,7 @@
 #include <clib/exec_protos.h>
 #include <clib/dos_protos.h>
 
-UBYTE *ver = "\0$VER: ApolloExplorerTool " VERSION_STRING " (15.12.2026)";
+UBYTE *ver = "\0$VER: ApolloExplorerTool " VERSION_STRING " (30.12.2026)";
 
 typedef enum
 {
@@ -69,6 +69,8 @@ void printHelp()
 	printf( "LIST - prints a list of currently connected clients.\n" );
 }
 
+static int runTool( struct MsgPort *replyMsgPort );
+
 int main( int argc, char **argv )
 {
 	dbglog( "Starting tool.\n" );
@@ -87,6 +89,15 @@ int main( int argc, char **argv )
 		return 1;
 	}
 
+	//One way out, so that the port and its signal are always given back.  The shell
+	//complained: "returned with unfreed signal 0x10000".
+	int result = runTool( replyMsgPort );
+	DeleteMsgPort( replyMsgPort );
+	return result;
+}
+
+static int runTool( struct MsgPort *replyMsgPort )
+{
 	//Find the server's message port
 	Forbid();
 	struct MsgPort *msgPort = FindPort( MASTER_MSGPORT_NAME );
@@ -97,7 +108,6 @@ int main( int argc, char **argv )
 		struct MsgPort *msgPort = FindPort( OLD_MASTER_MSGPORT_NAME );
 		if( msgPort == NULL )
 		{
-			DeleteMsgPort( replyMsgPort );
 			printf( "We couldn't find the server process's message port.\n" );
 			return 0;
 		}else
@@ -186,9 +196,6 @@ int main( int argc, char **argv )
 		if( newMessage == NULL )
 		{
 			printf( "We got a NULL message reply.  This should never happen.\n" );
-		}else
-		{
-			ReplyMsg( newMessage );
 		}
 	}
 

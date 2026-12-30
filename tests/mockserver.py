@@ -13,6 +13,14 @@ network misbehave on purpose so client bugs show up reproducibly:
     --latency MS      wait MS milliseconds before every reply
     --close-after N   drop each session after N handled messages
 
+Files with these words in their name misbehave when a client reads or writes them:
+
+    refuse            the server refuses the transfer
+    midfail           the server gives up halfway (an empty chunk / a short count)
+    dropmid           the connection is dropped halfway
+    silent            the server never answers again
+    once              with one of the words above: only the first time
+
 Usage:
     tests/mockserver.py [--port 30302] [fault options]
 """
@@ -37,6 +45,16 @@ T = dict(NEW_CLIENT_PORT=0x01, VERSION=0x02, GET_VERSION=0x03, ACK=0x05, FAILED=
 FILES = {}            # lower-case path -> (path, bytes)
 DIRS = {"ram:"}       # lower-case directory paths
 LOCK = threading.Lock()
+SEEN = set()          # files with "once" in their name that misbehaved already
+
+
+def fault(path):
+    """the words in this file's name that count now"""
+    if "once" in path:
+        if path in SEEN:
+            return ""
+        SEEN.add(path)
+    return path
 
 
 def cstr(b):
@@ -150,8 +168,12 @@ def session(sock, opts, log):
 
 def dir_list(path):
     p = path.lower().rstrip("/")
-    entries = []
+    entries = [(path, 2, 0)]  # the first entry is the directory itself, like the server
     with LOCK:
+        for k in DIRS:
+            parent, _, leaf = k.rpartition("/") if "/" in k else (k.split(":")[0] + ":", "", k.split(":", 1)[1])
+            if leaf and parent == p:
+                entries.append((leaf, 2, 0))
         for k, (name, data) in FILES.items():
             parent, _, leaf = k.rpartition("/") if "/" in k else (k.split(":")[0] + ":", "", k.split(":", 1)[1])
             if parent == p:
@@ -184,6 +206,12 @@ def shell(cmd, cwd):
 
 
 def put_file(c, path):
+    bad = fault(path)
+    if "refuse" in bad:
+        c.send("ACK", bytes([0, 0, 0, 0]))
+        return
+    if "silent" in bad:
+        time.sleep(3600)
     c.send("ACK", bytes([1, 0, 0, 0]))
     mtype, body = c.recv()
     size, chunks = struct.unpack(">II", body[:8])
@@ -193,30 +221,45 @@ def put_file(c, path):
         return
     c.send("ACK", bytes([1, 0, 0, 0]))
     data = bytearray()
-    for _ in range(chunks):
+    for i in range(chunks):
+        if c.opts.slow:
+            time.sleep(c.opts.slow / 1000)
+        if "dropmid" in bad and i >= chunks // 2:
+            raise ConnectionError("dropped on purpose")
         mtype, body = c.recv()
         num, n = struct.unpack(">II", body[:8])
         if n == 0:
+            # the only chunk of an empty file, or a cancel: the real server confirms
+            # both, and keeps what it has of a cancelled file
+            c.send("FILE_CHUNK_CONF", struct.pack(">I", num))
             break
         data += body[8:8 + n]
         c.send("FILE_CHUNK_CONF", struct.pack(">I", num))
     with LOCK:
         FILES[path.lower()] = (path, bytes(data))
-    c.send("FILE_PUT_CONF", struct.pack(">III", chunks, len(data), 0))
+    c.send("FILE_PUT_CONF", struct.pack(">III", chunks, len(data) - ("midfail" in bad), 0))
 
 
 def get_file(c, path):
+    bad = fault(path)
     with LOCK:
         entry = FILES.get(path.lower())
-    if entry is None:
+    if entry is None or "refuse" in bad:
         c.send("ACK", bytes([0, 0, 0, 0]))
         return
+    if "silent" in bad:
+        time.sleep(3600)
     data = entry[1]
     c.send("ACK", bytes([1, 0, 0, 0]))
     chunks = (len(data) + CHUNK - 1) // CHUNK
     c.send("START_OF_SEND_FILE", struct.pack(">II", len(data), chunks) + path.encode("latin-1") + b"\0")
     for i in range(chunks):
         part = data[i * CHUNK:(i + 1) * CHUNK]
+        if i >= chunks // 2 and "midfail" in bad:
+            c.send("FILE_CHUNK", struct.pack(">II", 0, 0) + b"\0" * CHUNK)
+            return
+        if i >= chunks // 2 and "dropmid" in bad:
+            raise ConnectionError("dropped on purpose")
         c.send("FILE_CHUNK", struct.pack(">II", i, len(part)) + part.ljust(CHUNK, b"\0"))
 
 
@@ -228,6 +271,7 @@ def main():
     ap.add_argument("--ping-every", type=float, default=0)
     ap.add_argument("--latency", type=int, default=0)
     ap.add_argument("--close-after", type=int, default=0)
+    ap.add_argument("--slow", type=int, default=0, help="ms per uploaded chunk")
     ap.add_argument("--quiet", action="store_true")
     opts = ap.parse_args()
 

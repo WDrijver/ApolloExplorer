@@ -3,6 +3,7 @@
 
 #include "downloadthread.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <memory>
 
@@ -35,6 +36,8 @@ signals:
 
 private:
     bool getNextDirectory();
+    void abortDownload( QString reason );
+    QSharedPointer<DirectoryListing> getListing( QString remotePath );
 
 private:
     std::unique_ptr<DownloadThread> m_DownloadThread;
@@ -48,6 +51,11 @@ private:
     QString m_CurrentRemotePath;
     QString m_CurrentLocalPath;
     QString m_FileMatchPattern;
+    bool m_DisconnectRequested;
+    bool m_GettingDirectory;
+    bool m_Ended;               //completed with an error: ignore what comes after it
+    int m_Retries;              //of the current file, after a timeout
+    QElapsedTimer m_FileTimer;
 };
 
 #endif // FILEDOWNLOADER_H

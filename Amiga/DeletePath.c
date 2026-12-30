@@ -62,6 +62,13 @@ BOOL inline isDeletable( struct	FileInfoBlock *fib )
 }
 
 
+//DeleteFile(), reliable on ApolloOS: its dos.library returns a BOOL there, so only the
+//lower 16 bits count.  The upper ones are garbage, and a failure looked like a success.
+static BOOL deleteFileChecked( char *path )
+{
+	return (WORD)DeleteFile( (STRPTR)path ) != 0;
+}
+
 ProtocolMessage_PathDeleted_t *deleteFile( char *path, DeleteContext_t *context )
 {
 	dbglog( "[deleteFile] Deleting file '%s'\n", path );
@@ -97,7 +104,7 @@ ProtocolMessage_PathDeleted_t *deleteFile( char *path, DeleteContext_t *context 
     initialiseDelete( context );
 
     //Do the delete
-	if( DeleteFile( path ) )
+	if( deleteFileChecked( path ) )
 	{
 		dbglog( "[deleteFile] Deleted file '%s'\n", path );
 		context->pathDelMsg->deleteSucceeded = 1;
@@ -113,6 +120,37 @@ ProtocolMessage_PathDeleted_t *deleteFile( char *path, DeleteContext_t *context 
     //Else we had some sort of missmatch
     context->failureReason = DFR_UNKNOWN;
     return getDeleteError( context );
+}
+
+//Delete one file, link or empty drawer, also when it is protected against that
+static BOOL deleteOne( char *path, struct FileInfoBlock *fib )
+{
+	if( fib != NULL && !isDeletable( fib ) )
+		SetProtection( (STRPTR)path, 0 );
+	if( deleteFileChecked( path ) )
+		return TRUE;
+	if( IoErr() != ERROR_DELETE_PROTECTED )
+		return FALSE;
+	SetProtection( (STRPTR)path, 0 );
+	return deleteFileChecked( path );
+}
+
+//End the match and leave the drawer
+static void leaveDirectory( DeleteContext_t *context )
+{
+	//Only end a match that was started and not yet ended
+	if( context->matchActive )
+	{
+		MatchEnd( context->anchorPath );
+		context->matchActive = FALSE;
+	}
+	if( context->rootLock != BNULL )
+	{
+		CurrentDir( context->oldCurrentDir );
+		UnLock( context->rootLock );
+		context->rootLock = BNULL;
+	}
+	context->firstMatch = FALSE;
 }
 
 char startRecursiveDelete( char* path, DeleteContext_t *context )
@@ -141,26 +179,35 @@ char startRecursiveDelete( char* path, DeleteContext_t *context )
     strncpy( context->currentPath, path, sizeof( context->currentPath ) - 1 );
     context->failureReason = DFR_NONE;
 
-    //Make sure that the string has terminating "/"
-    if( 	context->currentPath[ strlen( context->currentPath ) - 1 ] == ':' &&
-    		context->currentPath[ strlen( context->currentPath ) - 1 ] == '/')
-    {
-    	context->currentPath[ strlen( context->currentPath ) ] = '/';
-    }
+    strncpy( context->rootPath, path, sizeof( context->rootPath ) - 1 );
 
-    //Now find the first match
     dbglog( "[startRecursiveDelete] Starting recursive delete for path %s\n", context->currentPath );
-    LONG returnCode = MatchFirst( context->currentPath, context->anchorPath );
-    if( returnCode > 0 )
+
+    //An empty drawer or a link goes right away.  A link must never be followed: that
+    //would delete what it points to.
+    context->rootPending = TRUE;
+    if( deleteOne( context->rootPath, NULL ) )
+    	return 0;	//getNextFileDeleted() reports it
+    if( IoErr() != ERROR_DIRECTORY_NOT_EMPTY )
     {
-    	//TODO: Find all the error scenarios here
-    	dbglog( "[startRecursiveDelete] Failed to find the first match for path %s.\n", context->currentPath );
+    	dbglog( "[startRecursiveDelete] Can't delete %s.\n", context->rootPath );
     	context->failureReason = DFR_UNKNOWN;
-    	MatchEnd( context->anchorPath );
+    	context->rootPending = FALSE;
     	return 1;
     }
+
+    //Match everything in the drawer, from inside it.  Its path must not be part of the
+    //pattern: with "x#?" as the name of the drawer, "xyz" next to it was deleted too.
+    context->rootLock = Lock( (STRPTR)context->rootPath, ACCESS_READ );
+    if( context->rootLock == BNULL )
+    {
+    	context->failureReason = DFR_PATH_NOT_FOUND;
+    	context->rootPending = FALSE;
+    	return 1;
+    }
+    context->oldCurrentDir = CurrentDir( context->rootLock );
     context->matchActive = TRUE;
-    context->anchorPath->ap_Flags |= APF_DODIR; //We want to recurse down through this dir
+    context->firstMatch = MatchFirst( (STRPTR)"#?", context->anchorPath ) == 0;
 
     return 0;
 }
@@ -181,122 +228,69 @@ ProtocolMessage_PathDeleted_t *getDeleteError( DeleteContext_t *context )
 
 ProtocolMessage_PathDeleted_t *getNextFileDeleted( DeleteContext_t *context )
 {
-	//Now get the first entry in this directory
-	//dbglog( "[getNextFileDeleted] Get the next match\n" );
-	LONG returnCode = MatchNext( context->anchorPath );
-	if( returnCode > 0 )
+	struct AnchorPath *anchor = context->anchorPath;
+	BOOL deleted = FALSE;
+	ULONG length;
+
+	//Nothing to report about a drawer that is entered, so go on until something is deleted
+	for( ;; )
 	{
-		dbglog( "[getNextFileDeleted] Failed to get the next match.  No more entries?\n" );
-		context->failureReason = DFR_UNKNOWN;
+		if( !context->matchActive || ( !context->firstMatch && MatchNext( anchor ) != 0 ) )
+		{
+			//Everything in the drawer has had its turn.  Leave it and delete it, unless
+			//startRecursiveDelete() did that already.
+			BOOL wasActive = context->matchActive;
+			leaveDirectory( context );
+			if( !context->rootPending )
+			{
+				memset( context->currentPath, 0, sizeof( context->currentPath ) );
+				return NULL;
+			}
+			context->rootPending = FALSE;
+			deleted = wasActive ? deleteOne( context->rootPath, NULL ) : TRUE;
+			strncpy( context->currentPath, context->rootPath, sizeof( context->currentPath ) - 1 );
+			break;
+		}
+		context->firstMatch = FALSE;
+
+		//Going into a drawer.  It comes back with APF_DIDDIR when all in it is done.
+		//Links to drawers have another type and are not followed.
+		if( anchor->ap_Info.fib_EntryType == DET_USERDIR && !( anchor->ap_Flags & APF_DIDDIR ) )
+		{
+			anchor->ap_Flags |= APF_DODIR;
+			continue;
+		}
+		anchor->ap_Flags &= ~APF_DIDDIR;
+		deleted = deleteOne( (char*)anchor->ap_Buf, &anchor->ap_Info );
+
+		//The full path, for the client
 		memset( context->currentPath, 0, sizeof( context->currentPath ) );
-		return NULL;
+		strncpy( context->currentPath, context->rootPath, MAX_FILEPATH_LENGTH );
+		length = strlen( context->currentPath );
+		if( length && context->currentPath[ length - 1 ] != ':' && context->currentPath[ length - 1 ] != '/' )
+			context->currentPath[ length++ ] = '/';
+		strncpy( context->currentPath + length, (char*)anchor->ap_Buf, sizeof( context->currentPath ) - length - 1 );
+		break;
 	}
-
-	//Copy the path to our globals
-	strncpy( context->currentPath, context->anchorPath->ap_Buf, MAX_FILEPATH_LENGTH );
-
-	dbglog( "[getNextFileDeleted] Path %s ", context->anchorPath->ap_Buf );
-	switch( context->anchorPath->ap_Info.fib_EntryType )
-	{
-		case DET_USERDIR:
-		{
-			dbglog( "directory");
-			if( context->anchorPath->ap_Flags & APF_DIDDIR  )
-			{
-				//We want to delete this now, so lock the parent directory
-				char dirPath[ MAX_FILEPATH_LENGTH ] __attribute__((aligned(4)));
-				strncpy( dirPath, context->anchorPath->ap_Buf, MAX_FILEPATH_LENGTH );
-				char *endOfPath = PathPart( dirPath );
-				*endOfPath=0;	//null terminate it so we have the path
-				if( context->dirLock != BNULL )	UnLock( context->dirLock );
-				context->dirLock = Lock( dirPath, ACCESS_WRITE );
-
-				context->anchorPath->ap_Flags &= ~APF_DIDDIR;
-				dbglog( " - deleting ");
-
-				//Check if the file is delete protected
-				if( !isDeletable( &context->anchorPath->ap_Info ) )
-				{
-					dbglog( "[getNextFileDeleted] removing delete protection from %s\n", context->anchorPath->ap_Buf );
-					SetProtection( context->anchorPath->ap_Buf, 0 );
-				}
-
-				if( DeleteFile( context->anchorPath->ap_Buf ) )
-				{
-					dbglog( " - success ");
-					context->pathDelMsg->deleteSucceeded = 1;
-					context->pathDelMsg->failureReason = DFR_NONE;
-				}
-				else
-				{
-					dbglog( " - failed " );
-					context->pathDelMsg->deleteSucceeded = 0;
-					context->pathDelMsg->failureReason = DFR_UNKNOWN;
-				}
-				if( context->dirLock != BNULL )	UnLock( context->dirLock );
-				context->dirLock = BNULL;
-			}
-			else
-			{
-				dbglog( " - entering ");
-				context->anchorPath->ap_Flags |= APF_DODIR;
-			}
-			break;
-		}
-		case DET_FILE:
-		{
-			dbglog( "file" );
-			dbglog( " - deleting ");
-
-			//Check if the file is delete protected
-			if( !isDeletable( &context->anchorPath->ap_Info ) )
-			{
-				dbglog( "[getNextFileDeleted] removing delete protection from %s\n", context->anchorPath->ap_Buf );
-				SetProtection( context->anchorPath->ap_Buf, 0 );
-			}
-
-			if( DeleteFile( context->anchorPath->ap_Buf ) )
-			{
-				dbglog( " - success " );
-				context->pathDelMsg->deleteSucceeded = 1;
-				context->pathDelMsg->failureReason = DFR_NONE;
-			}
-			else
-			{
-				dbglog( " - failed " );
-				context->pathDelMsg->deleteSucceeded = 0;
-				context->pathDelMsg->failureReason = DFR_UNKNOWN;
-			}
-			break;
-		}
-		default:
-			dbglog( "other" );
-			break;
-	}
-	dbglog( "\n" );
+	dbglog( "[getNextFileDeleted] %s: %s\n", context->currentPath, deleted ? "deleted" : "failed" );
 
 	//Form the response message
-	//dbglog( "[getNextFileDeleted] completed\n" );
+	context->pathDelMsg->deleteSucceeded = deleted ? 1 : 0;
+	context->pathDelMsg->failureReason = deleted ? DFR_NONE : DFR_UNKNOWN;
 	context->pathDelMsg->deleteCompleted = 0;
-    context->pathDelMsg->header.type = PMT_PATH_DELETED;
-    context->pathDelMsg->header.token = MAGIC_TOKEN;
-	context->pathDelMsg->header.length = sizeof( *context->pathDelMsg ) + strlen( context->currentPath );
+	context->pathDelMsg->header.type = PMT_PATH_DELETED;
+	context->pathDelMsg->header.token = MAGIC_TOKEN;
+	memset( context->pathDelMsg->filePath, 0, MAX_FILEPATH_LENGTH + 1 );
 	strncpy( context->pathDelMsg->filePath, context->currentPath, MAX_FILEPATH_LENGTH );
+	context->pathDelMsg->header.length = sizeof( *context->pathDelMsg ) + strlen( context->pathDelMsg->filePath );
 	return context->pathDelMsg;
 }
 
 char endRecursiveDelete( DeleteContext_t *context )
 {
-	//Only end a match that was started and not yet ended: the caller also calls this
-	//after a failed start, where MatchFirst() already got its MatchEnd().
-	if( context->matchActive )
-	{
-		MatchEnd( context->anchorPath );
-		context->matchActive = FALSE;
-	}
+	leaveDirectory( context );
+	context->rootPending = FALSE;
 	memset( context->currentPath, 0, sizeof( context->currentPath ) );
-	if( context->dirLock != BNULL ) UnLock( context->dirLock );
-	context->dirLock = BNULL;
 	return 0;
 }
 

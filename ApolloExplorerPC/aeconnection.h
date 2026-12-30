@@ -58,6 +58,7 @@ private:
 
     //Incoming message book keeping
     ProtocolMessage_t *m_IncomingMessageBuffer;
+    quint32 m_IncomingBufferSize;
     quint64 m_TotalBytesRead;
     quint64 m_TotalBytesLeftToRead;
 

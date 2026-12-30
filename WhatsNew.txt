@@ -1,5 +1,23 @@
 IMPORTANT:Make sure you update the server binary on your Amiga BEFORE you use the new client.   All sorts of a interesting things might happen if you don't.
 
+Updates in Version 1.5.1
+Bug fixes.  No protocol change, but update the server and the clients together: an older client can crash on a listing longer than 128 KB (about 3000 files or more), which only this server sends.
+Bug fixes for the Amiga server
+ - Deleting a drawer could delete others with it: a name with # ? ( ) [ ] | ~ or % in it was taken as a pattern.  With "x#?" the drawers "xyz" and "xother" next to it went too.
+ - Drawers with such names can be opened, and those with more than about 1000 files as well: the client waited in vain for the listing.
+ - A delete that failed was reported as done on ApolloOS.
+ - A second server no longer starts next to a running one.
+ - ApolloExplorerTool KILL no longer hangs when the server is already shutting down, and the shell no longer reports "unfreed signal 0x10000".
+Bug fixes for "acp"
+ - acp ends with an error message and exit code 1 when a transfer fails.  It waited for ever when the server refused a file, broke off or fell silent, or when a local file could not be read or written, and it returned 0 when the local folder did not exist or a directory was given without -r.
+ - Names with [ ] can be downloaded, and upper and lower case no longer matter, as on the Amiga.
+ - The speed shown is the average of the file: it was 0 KB/s for short transfers.
+Bug fixes for the GUI client
+ - After a lost connection the file under way is sent or fetched again.  Before, the app could say it was done with files missing or cut short, or wait for ever.
+ - Files that could not be uploaded completely are listed at the end.
+ - Cancel stops the upload; it went on behind the closed window and blocked the next one.
+ - "Open" no longer opens a file whose download was cancelled or failed.
+
 Updates in Version 1.5.0
 The server's Workbench icon shows what the server is doing.  No protocol change.
 Changes for the Amiga server

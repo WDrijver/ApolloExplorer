@@ -23,7 +23,11 @@ typedef struct
     char currentPath[ MAX_FILEPATH_LENGTH * 2 ];    //If there is an operation underway, this will be populated.
     struct AnchorPath *anchorPath;
     BOOL matchActive;                               //TRUE between a successful MatchFirst() and its MatchEnd()
-    BPTR dirLock;
+    BPTR rootLock;                                  //The drawer to delete, current directory during the match
+    BPTR oldCurrentDir;
+    BOOL firstMatch;                                //MatchFirst() already found an entry that is still to be handled
+    BOOL rootPending;                               //The drawer itself is still to be deleted
+    char rootPath[ MAX_FILEPATH_LENGTH * 2 ];
 } DeleteContext_t;
 
 /**

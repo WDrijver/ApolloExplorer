@@ -26,169 +26,104 @@
 
 #include "AEUtil.h"
 
-static signed getDirectoryNumberOfEntries( char *path, unsigned int *filenameBufferLen  )
-{
-	LONG returnCode = 0;
-	struct AnchorPath *ap = NULL;
-	unsigned int directoryListSize = 0;
-	*filenameBufferLen = 0;
-	dbglog( "[getDirectoryNumberOfEntries] Getting directory list for path %s.\n", path );
+#define LISTING_START_SIZE 0x8000
 
-	//Get the entries in this path
-	ap = AllocVec( sizeof( *ap ) + MAX_FILEPATH_LENGTH * 3, MEMF_FAST|MEMF_CLEAR );
-	ap->ap_Strlen = MAX_FILEPATH_LENGTH;
-	returnCode = MatchFirst( path, ap );
-	if( returnCode )
-	{
-		dbglog( "[getDirectoryNumberOfEntries] We couldn't find any files in path %s.\n", path );
-		MatchEnd(ap);
-    	FreeVec(ap);
-		return -1;
-	}
-	ap->ap_Flags |= APF_DODIR;
-	returnCode = MatchNext( ap );
-	while( returnCode == 0 )
-	{
-		if( strlen( ap->ap_Info.fib_FileName ) > 0 && strcmp( path, ap->ap_Buf ) )
-		{
-			dbglog( "[getDirectoryNumberOfEntries] Found file: %s.\n", ap->ap_Info.fib_FileName );
-			directoryListSize++;
-			*filenameBufferLen += strlen( ap->ap_Info.fib_FileName );
-		}
-		ap->ap_BreakBits = 0;
-		ap->ap_Flags = 0;
-		returnCode = MatchNext( ap );
-	}
-	MatchEnd(ap);
-    FreeVec(ap);
-
-	//Return our result
-	dbglog( "[getDirectoryNumberOfEntries] There are %d entries in '%s' and a buffer of %d bytes is needed for the names.\n", directoryListSize, path, *filenameBufferLen );
-	return directoryListSize;
-}
-
-
+//Lists the directory with Lock/Examine/ExNext.  It used MatchFirst() before, which takes
+//the path as a pattern: a drawer with one of # ? ( ) [ ] | ~ % in its name was not found,
+//or another one was listed.
 ProtocolMessageDirectoryList_t *getDirectoryList( char *path )
 {
-	unsigned int directoryListSize = 0;
-	unsigned int filenameBufferSize = 0;
-	char *currentPositionInMessage = 0;
-	char *endOfMessageMemory = 0;
-	unsigned int sizeOfCurrentMessage = 0;
-	LONG returnCode = 0;
-	struct AnchorPath *ap = NULL;
+	struct FileInfoBlock *fib = NULL;
 	ProtocolMessageDirectoryList_t *dirListMsg = NULL;
+	ProtocolMessage_DirEntry_t *entry = NULL;
+	char lockPath[ MAX_FILEPATH_LENGTH ] __attribute__((aligned(4)));
+	ULONG bufferSize = LISTING_START_SIZE;
+	ULONG used = 0;
+	ULONG nameLength = 0;
+	ULONG entrySize = 0;
+	ULONG pathLength = strlen( path );
+	BPTR lock = 0;
+	BOOL complete = FALSE;
 
-	//dbglog( "[getDirectoryList] Getting directory list for path %s.\n", path );
-
-	//get the number of entries
-	directoryListSize = getDirectoryNumberOfEntries( path, &filenameBufferSize );
-	dbglog( "[getDirectoryList] Directory '%s' contains %d entries and requires %d bytes to store the names.\n", path, directoryListSize, filenameBufferSize );
-	if( directoryListSize == -1 )
-	{
-		//This path obiously doesn't exist.
+	dbglog( "[getDirectoryList] Getting directory list for path %s.\n", path );
+	if( pathLength == 0 || pathLength >= sizeof( lockPath ) )
 		return NULL;
-	}
 
-	//The first entry we want to have contains the path we requested.  So increase our counts accordingly
-	directoryListSize++;
-	filenameBufferSize+=strlen( path );
+	//"Drawer/" means "Drawer" here, but "Drawer//" and ":/" go one level up
+	strcpy( lockPath, path );
+	if( pathLength > 1 && lockPath[ pathLength - 1 ] == '/' && lockPath[ pathLength - 2 ] != '/' && lockPath[ pathLength - 2 ] != ':' )
+		lockPath[ pathLength - 1 ] = 0;
 
-	//Allocate memory for the message.  Every call gets its own message (the caller
-	//FreeVec's it after sending): client threads list directories concurrently, so a
-	//shared static buffer was overwritten mid-send and freed twice on the error path.
-	size_t messageSize = sizeof( ProtocolMessageDirectoryList_t ) + (sizeof( ProtocolMessage_DirEntry_t ) * directoryListSize ) + filenameBufferSize;
-	dirListMsg = ( ProtocolMessageDirectoryList_t* )AllocVec( messageSize, MEMF_FAST|MEMF_CLEAR );
-	if( dirListMsg == NULL )
+	lock = Lock( (STRPTR)lockPath, ACCESS_READ );
+	fib = AllocDosObject( DOS_FIB, NULL );
+
+	//Every call gets its own message (the caller FreeVec's it after sending): client
+	//threads list directories concurrently, so a shared static buffer was overwritten
+	//mid-send and freed twice on the error path.
+	dirListMsg = ( ProtocolMessageDirectoryList_t* )AllocVec( bufferSize, MEMF_FAST|MEMF_CLEAR );
+	if( lock && fib && dirListMsg && Examine( lock, fib ) )
 	{
-		dbglog( "[getDirectoryList] Unable to allocate %d bytes for the listing of '%s'.\n", messageSize, path );
-		return NULL;
-	}
-	endOfMessageMemory = ((char*)dirListMsg) + messageSize;
-	dbglog( "[getDirectoryList] dirListMsg: 0x%08x\n", (unsigned int)dirListMsg );
-	dbglog( "[getDirectoryList] dirListMsg size: %d bytes\n", messageSize );
+		//The first entry is the directory itself, with the path as it was requested
+		entry = &dirListMsg->entries[ 0 ];
+		entry->entrySize = sizeof( ProtocolMessage_DirEntry_t ) + pathLength;
+		entry->size = 0;
+		entry->type = DET_USERDIR;
+		CopyMem( path, entry->filename, pathLength );
+		dirListMsg->entryCount = 1;
+		used = (ULONG)entry + entry->entrySize - (ULONG)dirListMsg;
 
-
-	//Let's set what we already know into the message
-	dirListMsg->header.token = MAGIC_TOKEN;
-	dirListMsg->header.type = PMT_DIR_LIST;
-	dirListMsg->header.length = messageSize;
-	dirListMsg->entryCount = 1;
-	currentPositionInMessage = (char*)&dirListMsg->entries[ 0 ];
-
-	//Set the starting memory pointer for our entries
-	ProtocolMessage_DirEntry_t *entry = (ProtocolMessage_DirEntry_t*)currentPositionInMessage;
-
-	//Let's create the first message for our current directory
-	entry->entrySize = sizeof( ProtocolMessage_DirEntry_t ) + strlen( path );
-	strncpy( entry->filename, path, strlen( path ) );
-	entry->size = 0;
-	entry->type = DET_USERDIR;
-	dbglog( "[getDirectoryList] entry->filename: %-30s entry->entrySize: %9u\n", entry->filename, entry->entrySize );
-
-	//Now set the pointer for the next message
-	entry = (ProtocolMessage_DirEntry_t*)((char*)entry + entry->entrySize );
-	dbglog( "[getDirectoryList] Next entry address: 0x%08x\n", (unsigned int)entry );
-
-
-	//Iterate through the entries until we are the end
-	dbglog( "[getDirectoryList] Opening directory %s to scan\n", path );
-
-	ap = AllocVec( sizeof( *ap ) + MAX_FILEPATH_LENGTH * 3, MEMF_FAST|MEMF_CLEAR );
-	if( ap == NULL )
-	{
-		FreeVec( dirListMsg );
-		return NULL;
-	}
-	ap->ap_Strlen = MAX_FILEPATH_LENGTH;
-	returnCode = MatchFirst( path, ap );
-	if( returnCode )
-	{
-		dbglog( "[getDirectoryList] We couldn't find any files in path %s.\n", path );
-		MatchEnd( ap );
-		FreeVec( dirListMsg );
-		FreeVec( ap );
-		return NULL;
-	}
-	ap->ap_Flags |= APF_DODIR;
-	returnCode = MatchNext( ap );
-	while( returnCode == 0 )
-	{
-		if( strlen( ap->ap_Info.fib_FileName ) > 0 && strcmp( path, ap->ap_Buf ) )
+		//A file has no entries
+		complete = fib->fib_DirEntryType < 0;
+		while( !complete )
 		{
-			//Check that the entry fits before writing it: files can be added to this
-			//directory (by another client) between the counting pass and this one.
-			sizeOfCurrentMessage = sizeof( ProtocolMessage_DirEntry_t ) + strlen( ap->ap_Info.fib_FileName );	//Note: because of the char[1] member of the ProtocolMessage_DirEntry_t we don't need an extra byte for the'\0'
-			if( ((char*)entry) + sizeOfCurrentMessage > endOfMessageMemory )
+			if( !ExNext( lock, fib ) )
 			{
-				dbglog( "[getDirectoryList] Trying to write past end of message by %d ", (((char*)entry) + sizeOfCurrentMessage) - endOfMessageMemory );
+				complete = IoErr() == ERROR_NO_MORE_ENTRIES;
 				break;
 			}
 
-			//Now add this as an entry in our list message
-			entry->size = ap->ap_Info.fib_Size;
-			entry->type = ap->ap_Info.fib_EntryType;
-			strncpy( entry->filename, ap->ap_Info.fib_FileName, strlen( (const char *)ap->ap_Info.fib_FileName ) );
-			entry->entrySize = sizeOfCurrentMessage;
+			//Note: because of the char[1] member of the ProtocolMessage_DirEntry_t we don't need an extra byte for the '\0'
+			nameLength = strlen( (char*)fib->fib_FileName );
+			entrySize = sizeof( ProtocolMessage_DirEntry_t ) + nameLength;
+			if( used + entrySize > bufferSize )
+			{
+				//Double the room
+				ProtocolMessageDirectoryList_t *biggerMsg = ( ProtocolMessageDirectoryList_t* )AllocVec( bufferSize * 2, MEMF_FAST|MEMF_CLEAR );
+				if( biggerMsg == NULL )
+				{
+					dbglog( "[getDirectoryList] Unable to allocate %lu bytes for the listing of '%s'.\n", bufferSize * 2, path );
+					break;
+				}
+				CopyMem( dirListMsg, biggerMsg, used );
+				FreeVec( dirListMsg );
+				dirListMsg = biggerMsg;
+				bufferSize *= 2;
+			}
 
-			//Increase the entry count
+			//Add this entry.  The memory is clear, so the name is terminated.
+			entry = (ProtocolMessage_DirEntry_t*)( (char*)dirListMsg + used );
+			entry->entrySize = entrySize;
+			entry->size = fib->fib_Size;
+			entry->type = fib->fib_EntryType;
+			CopyMem( fib->fib_FileName, entry->filename, nameLength );
 			dirListMsg->entryCount++;
-
-			//Now let's move onto the next one
-			dbglog( "[getDirectoryList] name: %-30s entrySize: %03d entryAdr 0x%08x ", entry->filename, entry->entrySize, (unsigned int)entry  );
-			entry = (ProtocolMessage_DirEntry_t*)((char*)entry + entry->entrySize );
-			dbglog( "NxEntryAdr 0x%08x\n", (unsigned int)entry );
+			used += entrySize;
 		}
-		ap->ap_BreakBits = 0;
-		ap->ap_Flags = 0;
-		returnCode = MatchNext( ap );
 	}
-	MatchEnd( ap );
-	FreeVec( ap );
-	
-	dbglog( "[getDirectoryList] There are %d entries in '%s'.\n", directoryListSize, path );
-	dbglog( "[getDirectoryList] Returning directory listing message of size %d bytes.\n", messageSize );
+	if( fib ) FreeDosObject( DOS_FIB, fib );
+	if( lock ) UnLock( lock );
 
+	//An incomplete listing would look like a complete one, so return none at all
+	if( !complete )
+	{
+		dbglog( "[getDirectoryList] Can't list '%s'.\n", path );
+		if( dirListMsg ) FreeVec( dirListMsg );
+		return NULL;
+	}
 
+	dirListMsg->header.token = MAGIC_TOKEN;
+	dirListMsg->header.type = PMT_DIR_LIST;
+	dirListMsg->header.length = used;
+	dbglog( "[getDirectoryList] There are %u entries in '%s', %lu bytes.\n", dirListMsg->entryCount, path, used );
 	return dirListMsg;
 }
