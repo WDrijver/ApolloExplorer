@@ -10,9 +10,12 @@ $LightBlue  = "$([char]27)[36m"
 $White      = "$([char]27)[37m"
 $Grey       = "$([char]27)[30m"
 
+# The version comes from VERSION_STRING in protocolTypes.h, so it never goes stale here
+$Version = (Select-String -Path (Join-Path $PSScriptRoot "protocolTypes.h") -Pattern '^#define\s+VERSION_STRING\s+"([^"]+)"').Matches[0].Groups[1].Value
+
 Clear-Host
 Write-Host ""
-Write-Host "${Bold}${White}########## ${Red}Apollo${Grey}Explorer Windows Client - Release 1.4 ${White}###########"
+Write-Host "${Bold}${White}########## ${Red}Apollo${Grey}Explorer Windows Client - Release ${Version} ${White}###########"
 Write-Host ""
 Write-Host "${Bold}${White}0. Checking Prerequisites${Grey}${BoldReset}"
 

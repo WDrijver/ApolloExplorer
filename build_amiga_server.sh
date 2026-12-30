@@ -1,7 +1,7 @@
 #!/bin/bash
 
-#The version comes from VERSION_STRING in protocolTypes.h, so it never goes stale here
-VERSION="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' "$(dirname "$0")/protocolTypes.h")"
+#The version comes from VERSION_STRING in Amiga/protocolTypes.h, so it never goes stale here
+VERSION="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' "$(dirname "$0")/Amiga/protocolTypes.h")"
 
 printf '\33c\e[3J'
 echo ""
