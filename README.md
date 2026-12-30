@@ -33,20 +33,20 @@ This is released und the MIT license.
 1. Open a Terminal window
 2. Install QT6: `sudo apt install qt6-base`
 3. Install DPKG: `sudo apt install dpkg`
-4. Install ApolloExplorer: `dpkg -i apolloexplorer_1.4.0_amd64.deb`
+4. Install ApolloExplorer: `dpkg -i apolloexplorer_<version>_amd64.deb`
 
 # Linux Client Install (Fedora/Rocky)
 
 1. Open a Terminal window
 2. Install QT6: `sudo dnf install qt6-base`
-3. Install ApolloExplorer: `dnf install apolloexplorer-1.4.0-1.x86_64.rpm`
+3. Install ApolloExplorer: `dnf install apolloexplorer-<version>-1.x86_64.rpm`
 
 After installation you will find the ApolloExplorer Client for Linux in your Application collection.
 ACP and ASH command line tools are installed in the `usr/bin` system folder.
 
 # macOS Client Install (Intel/Silicon Universal)
 
-1. Doubleclick on ApolloExplorer-1.4.0.pkg
+1. Doubleclick on `ApolloExplorer-<version>.pkg`
 2. If you get the warning "Apple could not verify . . ." then open Settings and Choose then Privacy & Security
 3. Click on "Open Anyway" and fill in your local Apple password
 If you also want to use the ACP or ASH command line tools, continue:
@@ -59,7 +59,7 @@ ACP and ASH command line tools are installed in the `usr/local/bin` system folde
 
 # Windows Client Install
 
-1. Doubleclick on ApolloExplorer-1.4.0 (MSI installer)
+1. Doubleclick on `ApolloExplorer-<version>` (MSI installer)
 
 After installation you will find the ApolloExplorer Client for Windows in the Programs folder.
 ACP and ASH command line tools are installed in the `C:\Program Files\ApolloExplorer` system folder.

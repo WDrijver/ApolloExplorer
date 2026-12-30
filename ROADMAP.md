@@ -4,7 +4,9 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Status
 
-- Version 1.5.1 (2026-12-30, draft): delete and listing faults in the
+- Version 1.5.2 (PC and Mac programs, draft): the About and What's New
+  windows showed 1.4. The server stays at 1.5.1 (`Amiga/protocolTypes.h`).
+- Version 1.5.1 (2026-12-30, beta): delete and listing faults in the
   server, clients that hung or reported success (see `WhatsNew.txt`).
   Tested on ApolloOS R10 (AROSTCP) and against `tests/mockserver.py`.
 - Version 1.5.0 (2026-12-15): live status AppIcon (PR 19), on top of

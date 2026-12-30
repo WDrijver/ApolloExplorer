@@ -32,8 +32,9 @@ happens now. Default branch `main`.
 ## Rules
 
 - **Version numbers:** check ApolloSoftware for what is already released
-  before choosing one (the server and the clients share
-  `protocolTypes.h` `VERSION_*`; the build scripts read it there).
+  before choosing one. The clients take it from `VERSION_*` in
+  `protocolTypes.h`, the server from `Amiga/protocolTypes.h`; the build
+  scripts and the windows read it there, so never type it anywhere else.
   Each release gets a section in `WhatsNew.txt`.
 - **Server first.** A protocol change ships the server and the clients
   together, and `WhatsNew.txt` says the server must be updated first.

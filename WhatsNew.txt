@@ -1,5 +1,9 @@
 IMPORTANT:Make sure you update the server binary on your Amiga BEFORE you use the new client.   All sorts of a interesting things might happen if you don't.
 
+Updates in Version 1.5.2
+PC and Mac programs only.  The Amiga server stays at 1.5.1, and no protocol change.
+ - The About window showed "Version 1.4" and the What's New window the news of 1.4.  Both now take the version from the program itself, and What's New has the news of 1.5.1 and 1.5.2.
+
 Updates in Version 1.5.1
 Bug fixes.  No protocol change, but update the server and the clients together: an older client can crash on a listing longer than 128 KB (about 3000 files or more), which only this server sends.
 Bug fixes for the Amiga server
