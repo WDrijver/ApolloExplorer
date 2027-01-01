@@ -125,10 +125,12 @@ ULONG nowTicks( void )
 }
 
 /* The master runs at priority 0 and comes by here about 25 times a second, when
- * it gets the time.  When it didn't for 0.2 s, a transfer is taking it all: new
+ * it gets the time.  When it didn't for 0.5 s, a transfer is taking it all: new
  * connections waited 6 to 8 s, "Stop server" did nothing and other programs stood
- * still.  The transfer then sleeps a tick at each chunk until the master ran. */
-#define MASTER_STARVED_TICKS	10
+ * still.  The transfer then sleeps a tick at each chunk until the master ran.
+ * 0.2 s instead cost 10 % of the upload and 19 % of the download speed, 0.5 s
+ * costs 3 and 10 %. */
+#define MASTER_STARVED_TICKS	25
 static volatile ULONG s_MasterTick = 0;
 
 void statusMasterRuns( void )
