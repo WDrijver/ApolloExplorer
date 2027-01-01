@@ -22,8 +22,22 @@ OUT="${2:-$HERE/dist}"
 TEAM="${APPLETEAMID:?set APPLETEAMID to your Apple Developer team ID}"
 PROFILE="${NOTARY_PROFILE:-AC_PASSWORD}"
 
+# The SHA-1 of the certificate of this kind that is valid longest: while a new
+# one overlaps the old one both have the same name, and codesign refuses that.
 identity() {
-    security find-identity -v | sed -n "s/.*\"\($1: .*($TEAM)\)\"/\1/p" | head -1
+    local valid hash="" pem="" end
+    valid="$(security find-identity -v)"
+    security find-certificate -a -c "$1" -Z -p | while IFS= read -r line; do
+        case "$line" in
+            "SHA-1 hash: "*) hash="${line#SHA-1 hash: }"; pem="" ;;
+            -----END*)
+                case "$valid" in *"$hash \"$1: "*"($TEAM)\""*) ;; *) continue ;; esac
+                end="$(printf '%s%s\n' "$pem" "$line" | openssl x509 -noout -enddate)"
+                echo "$(LC_ALL=C date -j -f '%b %e %T %Y %Z' "${end#notAfter=}" +%s) $hash" ;;
+            SHA-*) ;;
+            *) pem="$pem$line"$'\n' ;;
+        esac
+    done | sort -rn | sed -n '1s/.* //p'
 }
 APP_IDENTITY="$(identity 'Developer ID Application')"
 export APPLE_INSTALLER_IDENTITY="${APPLE_INSTALLER_IDENTITY:-$(identity 'Developer ID Installer')}"
