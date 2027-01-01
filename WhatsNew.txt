@@ -8,7 +8,7 @@ Changes for the Amiga server
  - A second start from the icon opens the status window of the server that runs: who is connected, and "Stop server".
  - When no client is found within 6 seconds after a start from the icon, a MUI window tells where to download it (a requester without MUI).  It closes by itself when a client appears.
  - Started from the icon without a network, the server says so and can try again.  It used to give up without a word.
- - A long copy no longer blocks the Amiga: the connections run at normal priority, so other programs, new connections and "Stop server" keep working.
+ - A long copy no longer blocks the Amiga: a transfer now leaves time for the rest, so other programs, new connections and "Stop server" keep working.
  - The server no longer ends while one of its connections is still busy, which could crash the Amiga.
  - Stopping the server no longer waits 3 seconds for an answer that never came.
 Installer for macOS

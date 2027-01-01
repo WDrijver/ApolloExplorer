@@ -98,13 +98,13 @@ static volatile BOOL s_RequesterOpen = FALSE;
 static volatile BOOL s_RequesterToFront = FALSE;
 static volatile BOOL s_HintOpen = FALSE;
 
-/* During a big transfer the client threads (priority 0) and the TCP stack (5)
+/* During a big transfer the client threads (priority 8) and the TCP stack (5)
  * keep the 68080 busy.  So the sampling runs in a small process just above the
  * transfers that wakes every 0.2 s, and after it put up a new icon the next
  * transfer thread to pass a chunk sleeps one tick, so the Workbench can draw it. */
 static volatile BOOL s_YieldRequest = FALSE;
 static volatile BOOL s_StatusProcRunning = FALSE;
-#define STATUS_PROC_PRIORITY	1
+#define STATUS_PROC_PRIORITY	9
 
 #define TICKS_PER_SECOND	50
 #define SAMPLE_TICKS		TICKS_PER_SECOND		/* look once a second */
@@ -124,9 +124,21 @@ ULONG nowTicks( void )
 		 + (ULONG)ds.ds_Tick;
 }
 
-static void yieldForWorkbench( void )
+/* The master runs at priority 0 and comes by here about 25 times a second, when
+ * it gets the time.  When it didn't for 0.2 s, a transfer is taking it all: new
+ * connections waited 6 to 8 s, "Stop server" did nothing and other programs stood
+ * still.  The transfer then sleeps a tick at each chunk until the master ran. */
+#define MASTER_STARVED_TICKS	10
+static volatile ULONG s_MasterTick = 0;
+
+void statusMasterRuns( void )
 {
-	if( s_YieldRequest )
+	s_MasterTick = nowTicks();
+}
+
+static void yield( void )
+{
+	if( s_YieldRequest || nowTicks() - s_MasterTick >= MASTER_STARVED_TICKS )
 	{
 		s_YieldRequest = FALSE;
 		Delay( 1 );
@@ -136,13 +148,13 @@ static void yieldForWorkbench( void )
 void statusAddBytesIn( ULONG bytes )
 {
 	Forbid(); s_BytesIn += bytes; Permit();
-	yieldForWorkbench();
+	yield();
 }
 
 void statusAddBytesOut( ULONG bytes )
 {
 	Forbid(); s_BytesOut += bytes; Permit();
-	yieldForWorkbench();
+	yield();
 }
 
 void statusNoteError( void )

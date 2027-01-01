@@ -16,6 +16,7 @@
 #endif
 #include <stdio.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/filio.h>
 #include <proto/exec.h>
 #include <clib/dos_protos.h>
@@ -28,6 +29,12 @@
 #ifdef __VBCC__
 
 #endif
+
+extern char g_KeepServerRunning;
+
+//Each send() waits at most 2 s (SO_SNDTIMEO, set per connection): this many without
+//a byte sent, 30 s, and the client has stopped reading
+#define SEND_QUIET_LIMIT 15
 
 int sendMessage( struct Library *SocketBase, SOCKET clientSocket, ProtocolMessage_t *message )
 {
@@ -70,6 +77,7 @@ int sendMessage( struct Library *SocketBase, SOCKET clientSocket, ProtocolMessag
 	int chunkSize=MAX_MESSAGE_LENGTH;
 	int bytesToSend=0;
 	char *sendBufferPosition = (char*)message;
+	int quiet = 0;
 	while( bytesLeftToSend > 0 )
 	{
 		bytesToSend = chunkSize < bytesLeftToSend ? chunkSize : bytesLeftToSend;
@@ -79,9 +87,15 @@ int sendMessage( struct Library *SocketBase, SOCKET clientSocket, ProtocolMessag
 		//stopped reading also ends up here instead of blocking the thread for good.
 		if( bytesSent <= 0 )
 		{
+			//Nothing sent in 2 s: try again, unless the server is stopping
+			LONG error = Errno();
+			if( bytesSent < 0 && ( error == EWOULDBLOCK || error == EAGAIN )
+			 && g_KeepServerRunning && ++quiet < SEND_QUIET_LIMIT )
+				continue;
 			dbglog( "[sendMessage] Socket error on socket %d while sending.  Only %d bytes sent.\n", clientSocket, bytesSentSoFar );
 			return SOCKET_ERROR;
 		}
+		quiet = 0;
 		sendBufferPosition += bytesSent;
 		dbglog( "[sendMessage] Sent %d of %d bytes from address 0x%08x.\r", bytesSent, message->length, (unsigned int)sendBufferPosition );
 

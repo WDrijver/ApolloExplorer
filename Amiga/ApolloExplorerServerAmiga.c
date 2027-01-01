@@ -389,6 +389,7 @@ int main(int argc, char *argv[])
 		//connection (every acp or ash call) waited 50 ms on average here before
 		//it was even accepted.  An accept() that finds nobody costs next to nothing.
 		Delay( 1 );
+		statusMasterRuns();
 
 		//Last-resort exit: allow CTRL-C / Break <task> to bring the server down
 		//cleanly even if no client/Tool is able to talk to us.

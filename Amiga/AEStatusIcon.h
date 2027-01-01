@@ -39,6 +39,9 @@ void statusShowHint( void );
 /* A requester in the caller's own task: EasyRequest()'s answer. */
 LONG statusAsk( const char *text, const char *buttons );
 
+/* The master calls this in its loop: it got time to run. */
+void statusMasterRuns( void );
+
 /* The system time in ticks (1/50 s). */
 ULONG nowTicks( void );
 

@@ -248,9 +248,10 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 				{ NP_StackSize,		16384 },
 				{ NP_Name,			(ULONG)"AEClientThread" },
 				{ NP_Entry,			(ULONG)clientThread },
-				//Like any other program.  At priority 8 a long copy left no time for the
-				//rest: new connections took 6 to 8 s, and the server could not be stopped.
-				{ NP_Priority,		(ULONG)0 },
+				//Above the TCP stack (5): at priority 0 an upload was 25 % slower and a
+				//download 16 %.  So that a long copy leaves time for the rest, a transfer
+				//sleeps when the master didn't run for a while (AEStatusIcon.c, yield()).
+				{ NP_Priority,		(ULONG)8 },
 				//{ NP_Output,		(ULONG)consoleHandle },
 				{ NP_Synchronous, 	FALSE },
 				{ TAG_DONE, 0UL }
@@ -687,7 +688,7 @@ static void clientThreadBody()
 	socketTimeout.tv_usec = 0;
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_RCVTIMEO, &socketTimeout, sizeof( socketTimeout ) );
 	dbglog( "[child] SO_RCVTIMEO setsockopt returned %ld\n", returnCode );
-	socketTimeout.tv_sec = 30;
+	socketTimeout.tv_sec = 2;	//sendMessage() repeats it, and looks in between whether the server stops
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_SNDTIMEO, &socketTimeout, sizeof( socketTimeout ) );
 	dbglog( "[child] SO_SNDTIMEO setsockopt returned %ld\n", returnCode );
 
