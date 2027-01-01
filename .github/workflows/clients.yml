@@ -204,7 +204,7 @@ jobs:
 
   macos:
     name: macOS (Intel and Apple Silicon, not signed)
-    runs-on: macos-15
+    runs-on: macos-15-intel   # the Apple Silicon ones often have no free machine; it builds for both
     steps:
       - uses: actions/checkout@v5
       - name: Install Qt
@@ -240,7 +240,7 @@ jobs:
           echo old | sudo tee /usr/local/bin/acp /usr/local/bin/ash >/dev/null
           ditto out/ApolloExplorer.app "$HOME/Downloads/ApolloExplorer.app"
           mv "$HOME/Qt" "$HOME/Qt.away"
-          test ! -e /opt/homebrew/lib/QtCore.framework
+          test ! -e /opt/homebrew/lib/QtCore.framework && test ! -e /usr/local/lib/QtCore.framework
           owner="$(stat -f '%Su:%Sg %Lp' /usr/local/bin)"
           sudo installer -pkg out/ApolloExplorer-unsigned.pkg -target /
           ls -l /usr/local/bin/acp /usr/local/bin/ash
