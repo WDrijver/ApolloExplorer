@@ -18,6 +18,8 @@
  *   task samples them, so the display costs the transfers nothing.
  * - A double-click opens a small status requester in its own process, with a
  *   "Stop server" button.  It used to stop the server at once.
+ * - Without the icon (NOICON; the dock of ApolloOS R10 shows that the server
+ *   runs) a second start of the server opens that requester (statusShow()).
  */
 
 #include <string.h>
@@ -51,6 +53,7 @@
 extern char g_KeepServerRunning;
 extern char g_ShowWBIcon;
 extern volatile LONG g_ActiveThreadCount;
+extern volatile char g_ClientSeen;
 
 static struct Library *StatusIconBase = NULL;
 
@@ -80,7 +83,7 @@ static int s_LabelIndex = 0;
 static AEStatusState_t s_ShownState = AES_Count;
 static char s_ShownText[ 40 ];		/* the label without its padding */
 
-static void startStatusProcess( void );
+static void statusProcess( void );
 
 /* Sampling */
 static ULONG s_LastSampleTick = 0;
@@ -92,6 +95,8 @@ static BOOL s_HaveSample = FALSE;
 static BOOL s_ErrorSeen = FALSE;
 
 static volatile BOOL s_RequesterOpen = FALSE;
+static volatile BOOL s_RequesterToFront = FALSE;
+static volatile BOOL s_HintOpen = FALSE;
 
 /* During a big transfer the client threads (priority 8) and the TCP stack (5)
  * keep the 68080 busy: the master (0) could not sample the counters and the
@@ -334,12 +339,49 @@ static void showIcon( AEStatusState_t state, const char *label )
 
 /*****************************************************************************/
 
+/* A process of ours.  'running' is TRUE from here until it ends (endChild()). */
+static void startChild( const char *name, void (*entry)( void ), volatile BOOL *running, ULONG stack, LONG priority )
+{
+	struct TagItem tags[] =
+	{
+		{ NP_StackSize,		stack },
+		{ NP_Name,			(ULONG)name },
+		{ NP_Entry,			(ULONG)entry },
+		{ NP_Priority,		(ULONG)priority },
+		{ TAG_DONE, 0UL }
+	};
+	Forbid();
+	*running = TRUE;
+	g_ActiveThreadCount++;
+	Permit();
+	if( CreateNewProc( tags ) == NULL )
+	{
+		Forbid();
+		*running = FALSE;
+		g_ActiveThreadCount--;
+		Permit();
+	}
+}
+
+/* The last thing a process of startChild() does.  The Forbid() ends with the
+ * process: the master can't unload us before that. */
+static void endChild( volatile BOOL *running )
+{
+	Forbid();
+	*running = FALSE;
+	g_ActiveThreadCount--;
+}
+
 void statusIconInit( void )
 {
-	if( !g_ShowWBIcon ) return;
+	s_LastSampleTick = s_LastChangeTick = nowTicks();
 
-	s_AppIconPort = CreateMsgPort();
-	if( s_AppIconPort == NULL ) return;
+	//Without the icon the counters are still sampled, for the requester
+	if( !g_ShowWBIcon || ( s_AppIconPort = CreateMsgPort() ) == NULL )
+	{
+		startChild( "ApolloExplorer status", statusProcess, &s_StatusProcRunning, 8192, STATUS_PROC_PRIORITY );
+		return;
+	}
 
 	StatusIconBase = OpenLibrary( (CONST_STRPTR)"icon.library", 36 );
 	buildPlanarIcon();
@@ -347,17 +389,14 @@ void statusIconInit( void )
 		s_StateIcon[ i ] = loadStateIcon( (AEStatusState_t)i );
 	dbglog( "[status] images %s\n", s_StateIcon[ 0 ] ? "from the .info files" : "planar" );
 
-	s_LastSampleTick = s_LastChangeTick = nowTicks();
 	s_Label[ 0 ][ 0 ] = s_Label[ 1 ][ 0 ] = 0;
 	showIcon( AES_Idle, "ApolloExplorer" );
 	strcpy( s_ShownText, "ApolloExplorer" );
-	startStatusProcess();
+	startChild( "ApolloExplorer status", statusProcess, &s_StatusProcRunning, 8192, STATUS_PROC_PRIORITY );
 }
 
 static void statusIconUpdate( void )
 {
-	if( s_AppIconPort == NULL ) return;
-
 	ULONG now = nowTicks();
 	ULONG elapsed = now - s_LastSampleTick;
 	if( now < s_LastSampleTick ) elapsed = SAMPLE_TICKS;		//midnight or a clock change
@@ -380,6 +419,8 @@ static void statusIconUpdate( void )
 	if( errors != s_LastErrors ) { s_LastErrorTick = now; s_ErrorSeen = TRUE; }
 	s_LastIn = in; s_LastOut = out; s_LastErrors = errors;
 	s_LastSampleTick = now;
+
+	if( s_AppIconPort == NULL ) return;
 
 	//The state
 	BOOL receiving = s_LastInTick && ( now - s_LastInTick ) < ACTIVE_HOLD_TICKS;
@@ -449,36 +490,19 @@ static void statusProcess( void )
 		Delay( 10 );
 		if( g_KeepServerRunning && s_StatusProcRunning ) statusIconUpdate();
 	}
-	Forbid();
-	s_StatusProcRunning = FALSE;
-	g_ActiveThreadCount--;
-	Permit();
-}
-
-static void startStatusProcess( void )
-{
-	struct TagItem tags[] =
-	{
-		{ NP_StackSize,		8192 },
-		{ NP_Name,			(ULONG)"ApolloExplorer status" },
-		{ NP_Entry,			(ULONG)statusProcess },
-		{ NP_Priority,		(ULONG)STATUS_PROC_PRIORITY },
-		{ TAG_DONE, 0UL }
-	};
-	Forbid();
-	s_StatusProcRunning = TRUE;
-	g_ActiveThreadCount++;
-	Permit();
-	if( CreateNewProc( tags ) == NULL )
-	{
-		Forbid();
-		s_StatusProcRunning = FALSE;
-		g_ActiveThreadCount--;
-		Permit();
-	}
+	endChild( &s_StatusProcRunning );
 }
 
 /*****************************************************************************/
+
+#define CLIENT_HELP \
+	"Open ApolloExplorer on your computer to transfer files.\n" \
+	"Download for Linux, macOS and Windows: apolloupdate.com"
+
+static BOOL isWindow( struct Window *window )
+{
+	return window != NULL && window != (struct Window *)1;
+}
 
 /* The status requester, in its own process so the master keeps serving. */
 static void requesterProcess( void )
@@ -497,7 +521,7 @@ static void requesterProcess( void )
 	unlockClientThreadList();
 
 	if( clients == 0 )
-		length += snprintf( text + length, sizeof( text ) - length, "No clients connected.\n" );
+		length += snprintf( text + length, sizeof( text ) - length, "No clients connected.\n\n" CLIENT_HELP "\n" );
 	else
 		length += snprintf( text + length, sizeof( text ) - length, "Connected:\n" );
 	//One line per computer: the GUI alone keeps four connections open
@@ -542,13 +566,19 @@ static void requesterProcess( void )
 	//BuildEasyRequest + SysReqHandler instead of EasyRequest(): the requester
 	//closes by itself when the server is stopped some other way meanwhile.
 	struct Window *window = BuildEasyRequestArgs( NULL, &easy, 0, args );
-	if( window != NULL && window != (struct Window *)1 )
+	if( isWindow( window ) )
 	{
 		LONG result = -2;
 		while( g_KeepServerRunning )
 		{
 			result = SysReqHandler( window, NULL, FALSE );
 			if( result != -2 ) break;
+			if( s_RequesterToFront )
+			{
+				s_RequesterToFront = FALSE;
+				WindowToFront( window );
+				ActivateWindow( window );
+			}
 			Delay( 5 );
 		}
 		FreeSysRequest( window );
@@ -559,34 +589,60 @@ static void requesterProcess( void )
 		}
 	}
 
-	Forbid();
-	s_RequesterOpen = FALSE;
-	g_ActiveThreadCount--;
-	Permit();
+	endChild( &s_RequesterOpen );
 }
 
-static void openRequester( void )
+void statusShow( void )
 {
-	if( s_RequesterOpen ) return;
-	struct TagItem tags[] =
+	if( s_RequesterOpen )
 	{
-		{ NP_StackSize,		16384 },
-		{ NP_Name,			(ULONG)"ApolloExplorer requester" },
-		{ NP_Entry,			(ULONG)requesterProcess },
-		{ NP_Priority,		(ULONG)0 },
-		{ TAG_DONE, 0UL }
-	};
-	Forbid();
-	s_RequesterOpen = TRUE;
-	g_ActiveThreadCount++;
-	Permit();
-	if( CreateNewProc( tags ) == NULL )
-	{
-		Forbid();
-		s_RequesterOpen = FALSE;
-		g_ActiveThreadCount--;
-		Permit();
+		s_RequesterToFront = TRUE;
+		return;
 	}
+	s_RequesterToFront = FALSE;
+	startChild( "ApolloExplorer requester", requesterProcess, &s_RequesterOpen, 16384, 0 );
+}
+
+BOOL statusClientFound( void )
+{
+	return g_ClientSeen || countHosts() > 0;
+}
+
+/* Until OK, a client, the status requester or the end of the server. */
+static void hintProcess( void )
+{
+	struct EasyStruct easy =
+	{
+		sizeof( struct EasyStruct ),
+		0,
+		(UBYTE *)"ApolloExplorer",
+		(UBYTE *)"ApolloExplorer is running.\n\n" CLIENT_HELP,
+		(UBYTE *)"OK"
+	};
+	struct Window *window = BuildEasyRequestArgs( NULL, &easy, 0, NULL );
+	if( isWindow( window ) )
+	{
+		while( g_KeepServerRunning && !s_RequesterOpen && !statusClientFound()
+			&& SysReqHandler( window, NULL, FALSE ) == -2 )
+			Delay( 5 );
+		FreeSysRequest( window );
+	}
+	endChild( &s_HintOpen );
+}
+
+void statusShowHint( void )
+{
+	if( s_HintOpen || s_RequesterOpen ) return;
+	startChild( "ApolloExplorer hint", hintProcess, &s_HintOpen, 16384, 0 );
+}
+
+LONG statusAsk( const char *text, const char *buttons )
+{
+	struct EasyStruct easy =
+	{
+		sizeof( struct EasyStruct ), 0, (UBYTE *)"ApolloExplorer", (UBYTE *)text, (UBYTE *)buttons
+	};
+	return EasyRequestArgs( NULL, &easy, NULL, NULL );
 }
 
 void statusIconHandleMessages( void )
@@ -600,7 +656,7 @@ void statusIconHandleMessages( void )
 		//Files dropped on it are ignored; they used to stop the server.
 		BOOL doubleClick = message->am_Type == AMTYPE_APPICON && message->am_NumArgs == 0;
 		ReplyMsg( (struct Message *)message );
-		if( doubleClick && g_KeepServerRunning ) openRequester();
+		if( doubleClick && g_KeepServerRunning ) statusShow();
 	}
 }
 

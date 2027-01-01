@@ -16,6 +16,7 @@ typedef enum
 	AEM_KillClient,
 	AEM_Shutdown,
 	AEM_ClientList,
+	AEM_ShowStatus,			//A second start: show the status window.  'port' is 1 in the answer
 	AEM_None
 } AEMessgeType_t;
 
