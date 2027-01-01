@@ -39,7 +39,7 @@ ApolloExplorerTool			= ApolloExplorerTool
 ApolloExplorerTool_SRC 		= ApolloExplorerTool.c
 
 ${ApolloExplorerServer}: 
-	@$(C_COMPILER) ${C_FLAGS} -I.. ${ApolloExplorerServer_SRC} -lamiga -o ${ApolloExplorerServer}
+	@$(C_COMPILER) ${C_FLAGS} -I.. ${ApolloExplorerServer_SRC} -lmui -lamiga -o ${ApolloExplorerServer}
 	
 ${ApolloExplorerTool}:
 	$(C_COMPILER) ${C_FLAGS} ${ApolloExplorerTool_SRC} -lamiga -o ${ApolloExplorerTool}
