@@ -1,144 +1,83 @@
 #!/bin/bash
 #
-# Build a native macOS .pkg installer for ApolloExplorer.
+# Build the macOS installer: ApolloExplorer.app goes to /Applications, and acp
+# and ash, which are inside the app, get links in /usr/local/bin.
 #
-# Usage: packaging/macos/build-pkg.sh [--prebuilt <dir>] [version]
+# Usage: packaging/macos/build-pkg.sh <ApolloExplorer.app> [output.pkg]
 #
-# If [version] is omitted, it is extracted from VERSION_STRING in
-# protocolTypes.h at the repository root.
-#
-# --prebuilt <dir>: skip the build and package an existing ApolloExplorer.app,
-# acp and ash from <dir> (used by build_macos_client.sh so the package holds
-# the signed/notarized app instead of rebuilding it).
-#
-# Optional signing: export APPLE_INSTALLER_IDENTITY="Developer ID Installer: ..."
-# to have the resulting package signed with productsign. Without it an
-# unsigned .pkg is produced (fine for local installs / Gatekeeper will warn).
-#
-# Note: for notarized signed .app + .dmg distribution, see
-# ../../build_macos_client.sh at the repository root. This script instead
-# produces the native Installer.app package (.pkg) format.
+# The app comes from bundle.sh. The installer is signed when
+# APPLE_INSTALLER_IDENTITY names a "Developer ID Installer" certificate.
 #
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VERSION_HEADER="$REPO_ROOT/protocolTypes.h"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP="${1:?usage: build-pkg.sh <ApolloExplorer.app> [output.pkg]}"
+PLIST="$APP/Contents/Info.plist"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+ARCHS="$(lipo -archs "$APP/Contents/MacOS/ApolloExplorer" | tr ' ' ',')"
+PKG="${2:-$HERE/dist/ApolloExplorer-$VERSION.pkg}"
+IDENTIFIER="com.ronybeck.apolloexplorer"
 
-PREBUILT_DIR=""
-VERSION=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --prebuilt)
-            PREBUILT_DIR="$(cd "${2:?--prebuilt needs a directory}" && pwd)"
-            shift 2
-            ;;
-        *)
-            VERSION="$1"
-            shift
-            ;;
-    esac
+for tool in acp ash; do
+    test -x "$APP/Contents/MacOS/$tool" || { echo "ERROR: no $tool in $APP" >&2; exit 1; }
 done
 
-if [ -z "$VERSION" ]; then
-    VERSION="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' "$VERSION_HEADER")"
-    if [ -z "$VERSION" ]; then
-        echo "ERROR: could not extract VERSION_STRING from $VERSION_HEADER" >&2
-        exit 1
-    fi
-fi
-IDENTIFIER="com.ronybeck.apolloexplorer"
-STAGE_DIR="$SCRIPT_DIR/pkgroot"
-DIST_DIR="$SCRIPT_DIR/dist"
-APP_BUNDLE="$REPO_ROOT/ApolloExplorerPC/ApolloExplorer.app"
-ACP_BIN="$REPO_ROOT/acp/acp"
-ASH_BIN="$REPO_ROOT/ash/ash"
-if [ -n "$PREBUILT_DIR" ]; then
-    APP_BUNDLE="$PREBUILT_DIR/ApolloExplorer.app"
-    ACP_BIN="$PREBUILT_DIR/acp"
-    ASH_BIN="$PREBUILT_DIR/ash"
-fi
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 
-echo "########## ApolloExplorer .pkg builder (version ${VERSION}) ##########"
+mkdir -p "$WORK/root/Applications" "$WORK/root/usr/local/bin" "$WORK/resources"
+ditto "$APP" "$WORK/root/Applications/ApolloExplorer.app"
+for tool in acp ash; do
+    ln -s "/Applications/ApolloExplorer.app/Contents/MacOS/$tool" "$WORK/root/usr/local/bin/$tool"
+done
 
-echo "==> 0. Checking prerequisites"
-if ! sw_vers | grep -q "macOS"; then
-    echo "ERROR: this script can only be run on macOS." >&2
-    exit 1
-fi
+# Not relocatable: otherwise the Installer updates any other copy of the app it
+# finds (in Downloads, say) and leaves /Applications empty. Not version checked:
+# going back to an older version works too.
+pkgbuild --analyze --root "$WORK/root" "$WORK/components.plist"
+# (plutil, because the pkgbuild of macOS 27 leaves out BundleIsRelocatable)
+plutil -replace 0.BundleIsRelocatable -bool false "$WORK/components.plist"
+plutil -replace 0.BundleIsVersionChecked -bool false "$WORK/components.plist"
 
-if [ -z "$PREBUILT_DIR" ] && ! command -v qmake >/dev/null 2>&1; then
-    echo "ERROR: qmake not found on PATH. Install Qt 6 (homebrew: brew install qt@6) and try again." >&2
-    exit 1
-fi
+pkgbuild --root "$WORK/root" --component-plist "$WORK/components.plist" \
+    --identifier "$IDENTIFIER" --version "$VERSION" --install-location / \
+    "$WORK/ApolloExplorer.pkg"
 
-echo "==> 1. Clean previous build output"
-rm -rf "$STAGE_DIR" "$DIST_DIR"
-if [ -z "$PREBUILT_DIR" ]; then
-    ( cd "$REPO_ROOT" && make distclean >/dev/null 2>&1 || true )
-    rm -rf "$APP_BUNDLE"
+cat > "$WORK/resources/conclusion.html" <<HTML
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { font: 13px -apple-system, sans-serif; } code { font: 12px ui-monospace, Menlo, monospace; }
+@media (prefers-color-scheme: dark) { body { color: #fff; } }
+</style></head><body>
+<p><b>ApolloExplorer $VERSION is installed.</b></p>
+<p>The app is in your Applications folder.</p>
+<p>For the Terminal there are two commands: <code>acp</code> copies files to and
+from your Amiga, <code>ash</code> opens a shell on it. Type <code>acp --help</code>
+or <code>ash --help</code> to see how they work.</p>
+<p>The ApolloExplorer server must run on the Amiga.</p>
+</body></html>
+HTML
 
-    echo "==> 2. Configuring project (qmake)"
-    ( cd "$REPO_ROOT" && qmake -recursive MACOSX_DEPLOYMENT_TARGET="12.7.6" )
+cat > "$WORK/distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>ApolloExplorer $VERSION</title>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="$ARCHS"/>
+    <domains enable_localSystem="true"/>
+    <allowed-os-versions><os-version min="$MIN_OS"/></allowed-os-versions>
+    <choices-outline><line choice="default"/></choices-outline>
+    <choice id="default" title="ApolloExplorer"><pkg-ref id="$IDENTIFIER"/></choice>
+    <pkg-ref id="$IDENTIFIER" version="$VERSION">ApolloExplorer.pkg</pkg-ref>
+</installer-gui-script>
+XML
 
-    echo "==> 3. Building (make)"
-    ( cd "$REPO_ROOT" && make -j"$(sysctl -n hw.ncpu)" )
-else
-    echo "==> 2./3. Skipped: using prebuilt files from $PREBUILT_DIR"
-fi
-
-if [ ! -d "$APP_BUNDLE" ]; then
-    echo "ERROR: expected app bundle missing: $APP_BUNDLE" >&2
-    exit 1
-fi
-if [ ! -x "$ACP_BIN" ]; then
-    echo "ERROR: expected build output missing: $ACP_BIN" >&2
-    exit 1
-fi
-if [ ! -x "$ASH_BIN" ]; then
-    echo "ERROR: expected build output missing: $ASH_BIN" >&2
-    exit 1
-fi
-
-if [ -z "$PREBUILT_DIR" ]; then
-    echo "==> 4. Adding application icon"
-    mkdir -p "$APP_BUNDLE/Contents/Resources/"
-    cp "$REPO_ROOT/ApolloExplorerPC/icons/ApolloExplorer.icns" "$APP_BUNDLE/Contents/Resources/"
-
-    echo "==> 5. Bundling Qt frameworks (macdeployqt)"
-    macdeployqt "$APP_BUNDLE" -verbose=1
-fi
-
-echo "==> 6. Staging package root"
-mkdir -p "$STAGE_DIR/Applications"
-mkdir -p "$STAGE_DIR/usr/local/bin"
-cp -R "$APP_BUNDLE" "$STAGE_DIR/Applications/"
-cp "$ACP_BIN" "$STAGE_DIR/usr/local/bin/acp"
-cp "$ASH_BIN" "$STAGE_DIR/usr/local/bin/ash"
-chmod 0755 "$STAGE_DIR/usr/local/bin/acp" "$STAGE_DIR/usr/local/bin/ash"
-
-echo "==> 7. Building .pkg"
-mkdir -p "$DIST_DIR"
-PKG_FILE="$DIST_DIR/ApolloExplorer-${VERSION}.pkg"
-pkgbuild \
-    --root "$STAGE_DIR" \
-    --identifier "$IDENTIFIER" \
-    --version "$VERSION" \
-    --install-location / \
-    "$PKG_FILE"
-
+mkdir -p "$(dirname "$PKG")"
+sign=()
 if [ -n "${APPLE_INSTALLER_IDENTITY:-}" ]; then
-    echo "==> 8. Signing package"
-    SIGNED_PKG="$DIST_DIR/ApolloExplorer-${VERSION}-signed.pkg"
-    productsign --sign "$APPLE_INSTALLER_IDENTITY" "$PKG_FILE" "$SIGNED_PKG"
-    mv -f "$SIGNED_PKG" "$PKG_FILE"
+    sign=(--sign "$APPLE_INSTALLER_IDENTITY" --timestamp)
 fi
-
-echo "==> 9. Cleanup"
-rm -rf "$STAGE_DIR"
-if [ -z "$PREBUILT_DIR" ]; then
-    ( cd "$REPO_ROOT" && make distclean >/dev/null 2>&1 || true )
-fi
-
-echo ""
-echo "Done: $PKG_FILE"
+productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/resources" \
+    --package-path "$WORK" ${sign[@]+"${sign[@]}"} "$PKG"
+echo "Done: $PKG"

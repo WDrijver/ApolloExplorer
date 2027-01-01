@@ -15,4 +15,5 @@ for(v, $$list(HEADERS FORMS RESOURCES)) {
 }
 INCLUDEPATH += $$AE $$AE/..
 TRANSLATIONS =
+RC_ICONS =
 CONFIG -= lrelease embed_translations

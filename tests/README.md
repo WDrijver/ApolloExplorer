@@ -1,6 +1,6 @@
 # ApolloExplorer tests
 
-Four tools, Python 3 standard library only:
+Five tools, Python 3 standard library only:
 
 - **`aetest.py`**: test and stress harness. It speaks the wire protocol
   directly, so a failure is a server or network problem, not a client one.
@@ -52,3 +52,6 @@ tests/guitest.py b/guitest
 ```
 
 Both start their own mock.
+
+`tests/fakehost.py` runs the mock with a few files and announces it to the app as
+the host MOCK, to look at the app's windows without an Amiga.

@@ -46,16 +46,12 @@ ACP and ASH command line tools are installed in the `usr/bin` system folder.
 
 # macOS Client Install (Intel/Silicon Universal)
 
-1. Doubleclick on `ApolloExplorer-<version>.pkg`
-2. If you get the warning "Apple could not verify . . ." then open Settings and Choose then Privacy & Security
-3. Click on "Open Anyway" and fill in your local Apple password
-If you also want to use the ACP or ASH command line tools, continue:
-4. Open a Terminal window
-5. Install HomeBrew: `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-6. Install QT6: `brew install qt`
+1. Doubleclick on `ApolloExplorer-<version>.pkg` and follow the installer (macOS 13 or newer)
 
 After installation you will find the ApolloExplorer Client for macOS in the Application folder.
-ACP and ASH command line tools are installed in the `usr/local/bin` system folder.
+ACP and ASH command line tools work in a new Terminal window: type `acp --help` or `ash --help`.
+
+With the disk image (`.dmg`) you drag the app to the Application folder yourself, and ACP and ASH are not set up for the Terminal.
 
 # Windows Client Install
 

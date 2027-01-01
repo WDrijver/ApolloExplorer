@@ -4,7 +4,9 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Status
 
-- Version 1.5.2 (PC and Mac programs, draft): the About and What's New
+- Version 1.5.3 (PC and Mac programs, in work): a Mac installer with `acp`
+  and `ash` inside the app.
+- Version 1.5.2 (2027-01-01, beta, PC and Mac programs): the About and What's New
   windows showed 1.4. The server stays at 1.5.1 (`Amiga/protocolTypes.h`).
 - Version 1.5.1 (2026-12-30, beta): delete and listing faults in the
   server, clients that hung or reported success (see `WhatsNew.txt`).
@@ -39,7 +41,7 @@ The progress tracker for ApolloExplorer. Keep it current.
 - [ ] Rare 1-1.5 s stalls when the V4 Ethernet loses a packet in
       back-to-back bursts (seen with 1.4.4): still there with 3.1?
 - [ ] `.pkg` signing and notarization: needs the Developer ID Installer
-      certificate (postponed).
+      certificate; then run `packaging/macos/release.sh`.
 - [ ] Clean up the merged remote branches (MEMORY.md); decide on
       `pr-7-release-packaging` and on the uncommitted
       `fix/pkg-no-relocation` work in `~/ApolloExplorer`.

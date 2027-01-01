@@ -1,6 +1,6 @@
 # Builds the PC clients (app, acp, ash) as install packages: see packaging/README.md.
 # A version tag (1.5.3 or 1.5.3-beta) also makes a DRAFT release with the Linux and
-# Windows packages; a maintainer adds the signed Mac package and publishes it.
+# Windows packages; a maintainer adds the signed Mac downloads and publishes it.
 name: PC clients
 
 on:
@@ -160,6 +160,42 @@ jobs:
           if ($LASTEXITCODE) { "ash: $LASTEXITCODE"; exit 1 }
           & $python tests\acptest.py "$dir\acp.exe"
           exit $LASTEXITCODE
+      - name: The app's own uploads and downloads against the mock server
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          mkdir b | Out-Null; cd b
+          qmake ..\tests\guitest\guitest.pro
+          mingw32-make -j4 release
+          if ($LASTEXITCODE) { exit 1 }
+          cd ..
+          python tests\guitest.py b\release\guitest.exe
+          exit $LASTEXITCODE
+      - name: Screenshot of the installed app
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # the mock server shows up as the host MOCK, and its window opens by itself
+          $key = "HKCU:\Software\ApolloTeam\ApolloExplorer\hosts\MOCK"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AutoConnect "true"
+          $mock = Start-Process python "tests\fakehost.py" -PassThru -WindowStyle Hidden
+          $app = Start-Process "C:\Program Files\ApolloExplorer\ApolloExplorer.exe" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save("$pwd\windows-app.png")
+          if ($app.HasExited) { "ApolloExplorer stopped with $($app.ExitCode)"; exit 1 }
+          Stop-Process $app, $mock
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshot-of-windows
+          path: windows-app.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: windows-msi
@@ -168,7 +204,7 @@ jobs:
 
   macos:
     name: macOS (Intel and Apple Silicon, not signed)
-    runs-on: macos-15
+    runs-on: macos-15-intel   # the Apple Silicon ones often have no free machine; it builds for both
     steps:
       - uses: actions/checkout@v5
       - name: Install Qt
@@ -182,19 +218,45 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)"
       - name: Transfer tests against the mock server
         run: python3 tests/acptest.py acp/acp
-      - name: Make the package
+      - name: Make the app, with acp, ash and Qt inside, and the installer
         run: |
-          mkdir out
-          mv ApolloExplorerPC/ApolloExplorer.app acp/acp ash/ash out/
-          macdeployqt out/ApolloExplorer.app
-          codesign --force --deep --sign - out/ApolloExplorer.app
-          packaging/macos/build-pkg.sh --prebuilt out
-          cd packaging/macos/dist && for f in *.pkg; do mv "$f" "${f%.pkg}-unsigned.pkg"; done
+          packaging/macos/bundle.sh out
+          packaging/macos/build-pkg.sh out/ApolloExplorer.app "out/ApolloExplorer-unsigned.pkg"
+          ditto -c -k --keepParent out/ApolloExplorer.app out/ApolloExplorer-app-unsigned.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-app
+          path: out/ApolloExplorer-app-unsigned.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: macos-unsigned
-          path: packaging/macos/dist/*.pkg
+          path: out/*.pkg
           if-no-files-found: error
+      - name: Install it over an older one, without any other Qt on this Mac
+        run: |
+          # What the packages up to 1.5.2 left behind, and another copy of the app
+          sudo mkdir -p /usr/local/bin
+          echo old | sudo tee /usr/local/bin/acp /usr/local/bin/ash >/dev/null
+          ditto out/ApolloExplorer.app "$HOME/Downloads/ApolloExplorer.app"
+          mv "$HOME/Qt" "$HOME/Qt.away"
+          test ! -e /opt/homebrew/lib/QtCore.framework && test ! -e /usr/local/lib/QtCore.framework
+          owner="$(stat -f '%Su:%Sg %Lp' /usr/local/bin)"
+          sudo installer -pkg out/ApolloExplorer-unsigned.pkg -target /
+          ls -l /usr/local/bin/acp /usr/local/bin/ash
+          test "$(stat -f '%Su:%Sg %Lp' /usr/local/bin)" = "$owner"
+          test -L /usr/local/bin/acp
+          test -L /usr/local/bin/ash
+          codesign --verify --deep --strict /Applications/ApolloExplorer.app
+          test "$(lipo -archs /Applications/ApolloExplorer.app/Contents/MacOS/acp | wc -w)" -eq 2
+          /usr/local/bin/ash --help >/dev/null
+          python3 tests/acptest.py /usr/local/bin/acp
+      - name: The installed app starts
+        run: |
+          open /Applications/ApolloExplorer.app
+          sleep 10
+          pgrep -fl /Applications/ApolloExplorer.app/Contents/MacOS/ApolloExplorer
+          pkill -f /Applications/ApolloExplorer.app/Contents/MacOS/ApolloExplorer
 
   release:
     name: Draft release
@@ -215,7 +277,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: packages
-          pattern: "{linux,windows}-*"
+          pattern: "{linux-deb,linux-rpm,windows-msi}"
           merge-multiple: true
       - name: Make the draft
         run: |
@@ -223,7 +285,7 @@ jobs:
           server="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' Amiga/protocolTypes.h)"
           { echo "Goes with Amiga server $server. Update the server first."
             echo
-            echo "TODO before publishing: what is new, and the signed Mac package."
+            echo "TODO before publishing: what is new, and the signed Mac .pkg and .dmg (packaging/macos/release.sh)."
           } > notes.md
           case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$TAG" --draft $pre --verify-tag --title "ApolloExplorer ${TAG/-/ }" \
