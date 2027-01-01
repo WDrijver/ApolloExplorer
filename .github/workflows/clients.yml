@@ -160,6 +160,40 @@ jobs:
           if ($LASTEXITCODE) { "ash: $LASTEXITCODE"; exit 1 }
           & $python tests\acptest.py "$dir\acp.exe"
           exit $LASTEXITCODE
+      - name: The app's own uploads and downloads against the mock server
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          mkdir b | Out-Null; cd b
+          qmake ..\tests\guitest\guitest.pro
+          mingw32-make -j4 release
+          if ($LASTEXITCODE) { exit 1 }
+          cd ..
+          python tests\guitest.py b\release\guitest.exe
+          exit $LASTEXITCODE
+      - name: Screenshots of the installed app
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # the mock server shows up as the host MOCK, and its window opens by itself
+          $key = "HKCU:\Software\ApolloTeam\ApolloExplorer\hosts\MOCK"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AutoConnect "true"
+          $mock = Start-Process python "tests\fakehost.py" -PassThru -WindowStyle Hidden
+          $app = Start-Process "C:\Program Files\ApolloExplorer\ApolloExplorer.exe" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save("$pwd\windows-app.png")
+          if ($app.HasExited) { "ApolloExplorer stopped with $($app.ExitCode)"; exit 1 }
+          Stop-Process $app, $mock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshot-of-windows
+          path: windows-app.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: windows-msi
@@ -215,7 +249,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: packages
-          pattern: "{linux,windows}-*"
+          pattern: "{linux-deb,linux-rpm,windows-msi}"
           merge-multiple: true
       - name: Make the draft
         run: |
