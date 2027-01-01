@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: clients-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   deb:
     name: Linux .deb
@@ -126,23 +130,34 @@ jobs:
         run: |
           packaging\windows\build-msi.ps1
           if (-not (Test-Path packaging\windows\dist\*.msi)) { exit 1 }
-      - name: Install, start, and transfer tests against the mock server
+      - name: Install
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $msi = (Get-Item packaging\windows\dist\*.msi).FullName
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v msi.log" -Wait -PassThru
           if ($p.ExitCode) { Get-Content msi.log -Tail 60; exit 1 }
+          Get-ChildItem "C:\Program Files\ApolloExplorer"
+      - name: Start, and transfer tests against the mock server
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          # without a console window Qt shows --help in a message box, and waits
+          QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES: 1
+        run: |
           $dir = "C:\Program Files\ApolloExplorer"
-          Get-ChildItem $dir
           $python = (Get-Command python).Source
           # without Qt on the PATH, as on a user's PC
           $env:Path = "C:\Windows\System32;C:\Windows"
           $app = Start-Process "$dir\ApolloExplorer.exe" -PassThru
           Start-Sleep 10
           if ($app.HasExited) { "ApolloExplorer stopped with $($app.ExitCode)"; exit 1 }
+          $app.Refresh()
+          "ApolloExplorer runs, window title: '$($app.MainWindowTitle)'"
+          if ($app.Modules.ModuleName -notcontains "qwindows.dll") { "it has no Qt window system"; exit 1 }
           Stop-Process $app
           & "$dir\ash.exe" --help
-          if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -gt 1) { "ash: $LASTEXITCODE"; exit 1 }
+          if ($LASTEXITCODE) { "ash: $LASTEXITCODE"; exit 1 }
           & $python tests\acptest.py "$dir\acp.exe"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
