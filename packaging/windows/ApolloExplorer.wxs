@@ -17,7 +17,9 @@
            Compressed="yes"
            Scope="perMachine">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of ApolloExplorer is already installed." />
+    <!-- Same version: 1.5.3 also replaces 1.5.3-beta, they have the same number here -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of ApolloExplorer is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Replace every file, also one with a higher version number. Without this,
