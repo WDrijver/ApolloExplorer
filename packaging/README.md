@@ -9,14 +9,14 @@ per platform:
 |----------|------------------|--------|--------------------------------|
 | Linux    | Ubuntu (Debian)  | .deb   | `linux/build-deb.sh`          |
 | Linux    | Fedora           | .rpm   | `linux/build-rpm.sh`          |
-| macOS    | 12+ (Intel/ARM)  | .pkg   | `macos/build-pkg.sh`          |
+| macOS    | 13+ (Intel/ARM)  | .pkg   | `macos/build-pkg.sh`          |
 | Windows  | Windows 11       | .msi   | `windows/build-msi.ps1`       |
 
 Every package installs `acp` and `ash` onto the system `PATH`, so both are
 runnable from any terminal/command prompt immediately after installing:
 
 - **Ubuntu/Fedora**: installed to `/usr/bin`, already on `PATH`.
-- **macOS**: installed to `/usr/local/bin`, already on `PATH`.
+- **macOS**: inside the app, with links in `/usr/local/bin`, already on `PATH`.
 - **Windows**: installed alongside `ApolloExplorer.exe` under
   `Program Files\ApolloExplorer`, which the MSI adds to the machine `PATH`
   (a new shell is required to pick it up; no reboot needed).
@@ -25,7 +25,7 @@ Each script builds the project from source and produces a package under that
 platform's `dist/` folder. They are independent of, and complement, the
 existing `build_linux_client.sh` / `build_macos_client.sh` /
 `build_windows_client.ps1` scripts at the repository root, which produce
-loose (unpackaged) build folders and, on macOS, a signed/notarized `.dmg`.
+loose (unpackaged) build folders. On macOS the script at the root does it all.
 
 ## Linux
 
@@ -62,27 +62,22 @@ Install the result with:
 sudo dnf install packaging/linux/dist/apolloexplorer-<version>-1.*.rpm
 ```
 
-## macOS (.pkg)
+## macOS (.pkg and .dmg)
 
-```
-packaging/macos/build-pkg.sh [version]
-```
+| Script | What it does |
+|---|---|
+| `build_macos_client.sh` (root) | builds everything and runs the next two; needs Qt 6 |
+| `macos/bundle.sh <folder>` | makes the complete `ApolloExplorer.app` from a finished build |
+| `macos/build-pkg.sh <app>` | makes the installer from that app |
+| `macos/release.sh <app or zip>` | signs and notarizes the app, and makes the `.pkg` and `.dmg` of a release |
 
-Run on macOS with Qt 6 installed (e.g. `brew install qt@6`, with `qmake` on
-`PATH`). Builds `ApolloExplorer.app`, deploys Qt via `macdeployqt`, and packs
-it together with `acp` and `ash` into a `.pkg` under `packaging/macos/dist/`
-using `pkgbuild`. `ApolloExplorer.app` is installed to `/Applications`; `acp`
-and `ash` to `/usr/local/bin`.
+`acp` and `ash` are inside the app (`Contents/MacOS`) and use its Qt, so nobody
+has to install Qt. The installer puts the app in `/Applications` and links to
+both in `/usr/local/bin`. With the `.dmg` the user drags the app over and has
+no links; `acp` is then `/Applications/ApolloExplorer.app/Contents/MacOS/acp`.
 
-`build_macos_client.sh` runs this script automatically with
-`--prebuilt ApolloExplorer-macOS`, which skips the build and packages the
-(signed/notarized) app and `acp`/`ash` it already produced.
-
-To sign the package, export `APPLE_INSTALLER_IDENTITY` with a
-"Developer ID Installer" certificate name before running the script.
-
-For a signed/notarized `.app` + `.dmg` instead, use
-`build_macos_client.sh` at the repository root.
+`release.sh` needs `APPLETEAMID`, a "Developer ID Application" and a "Developer
+ID Installer" certificate, and a notarytool profile; see the top of the script.
 
 ## Windows 11 (.msi)
 
@@ -111,10 +106,10 @@ Releasing:
 1. Put the matching Amiga server in ApolloSoftware first.
 2. Set `VERSION_*` in `protocolTypes.h`, add the section in `WhatsNew.txt`,
    merge, and push the tag (`1.5.3` or `1.5.3-beta`).
-3. GitHub makes a **draft** release with the `.deb`, `.rpm` and `.msi`. The
-   Mac package it builds is not signed and is only a check.
-4. Build the signed Mac package with `build_macos_client.sh`, add it to the
-   draft, complete the notes, and publish.
+3. GitHub makes a **draft** release with the `.deb`, `.rpm` and `.msi`.
+4. Download the artifact `macos-app` of the same run on a Mac with the
+   certificates and run `packaging/macos/release.sh` on its zip. Add the `.pkg`
+   and `.dmg` to the draft, complete the notes, and publish.
 
 ## Versioning
 
