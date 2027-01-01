@@ -23,6 +23,8 @@ UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (01.01.2027)";
 
 struct Library *SocketBase = NULL;
 
+char *__stdiowin = "NIL:";	//What libnix opens as stdin/stdout for a start from an icon: no CON: window, the server prints nothing there
+
 /*****************************************************************************/
 
 #include <proto/exec.h>
