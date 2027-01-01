@@ -133,7 +133,12 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 $MsiFile = Join-Path $DistDir "ApolloExplorer-$Version.msi"
 $WxsFile = Join-Path $ScriptDir "ApolloExplorer.wxs"
 
+# The icon path in the .wxs is relative to its folder
+Push-Location $ScriptDir
 wix build $WxsFile -acceptEula wix7 -arch x64 -d "SourceDir=$StageDir" -d "AppVersion=$Version" -out $MsiFile
+$WixExit = $LASTEXITCODE
+Pop-Location
+if ($WixExit) { Write-Error "wix failed with exit code $WixExit"; exit 1 }
 
 Write-Host ""
 Write-Host "Done: $MsiFile"

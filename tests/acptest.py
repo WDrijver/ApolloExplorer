@@ -101,8 +101,9 @@ for w in ("refuse", "midfail", "dropmid"):
     fails(f"download, {w}", f"{HOST}:RAM/{w}.bin", "dl")
 put("RAM:silent.bin", big)
 fails("download, silent", f"{HOST}:RAM/silent.bin", "dl", limit=90)
-os.mkdir(os.path.join(tmp, "ro"), 0o555)
-fails("download into a read-only folder", f"{HOST}:RAM/good.bin", "ro")
+if os.name == "posix" and os.geteuid() != 0:  # root and Windows can write there
+    os.mkdir(os.path.join(tmp, "ro"), 0o555)
+    fails("download into a read-only folder", f"{HOST}:RAM/good.bin", "ro")
 
 # uploads
 src = local("up.bin", big)

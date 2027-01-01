@@ -48,9 +48,15 @@ The progress tracker for ApolloExplorer. Keep it current.
       ApolloOS R10, AmigaOS 3.9 and 3.2 on any V4; the PC clients (C++/Qt
       6 on macOS, Linux, Windows) are outside the 68k toolchain rule."
 
+- [ ] Sign the Windows package, and sign and notarize the Mac package on
+      GitHub (needs certificates as repository secrets).
+
 ## Decisions
 
 - 2026-11-16: no more MTU workarounds; fix the driver instead (done in
   v4net.device 3.1).
 - 2026-11-25: 1.4.5 drops TCP_MAXSEG 1400.
 - 2026-12-12: joined Apollo Projects; one main repo, no satellites.
+- 2027-01-01: the PC client packages live on the GitHub Releases page of this
+  repository, built by GitHub from one version tag (packaging/README.md). The
+  Amiga server stays in ApolloSoftware.

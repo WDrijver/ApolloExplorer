@@ -99,6 +99,23 @@ Installs to `Program Files\ApolloExplorer` with a Start Menu shortcut for the
 GUI app, and adds the install folder to the machine `PATH` so `acp.exe` and
 `ash.exe` are runnable from any command prompt or PowerShell session.
 
+## Builds on GitHub
+
+`.github/workflows/clients.yml` runs these scripts on every pull request, by
+hand (Actions, "PC clients", Run workflow) and on a version tag. It installs
+and starts each package on a clean system and runs `tests/acptest.py` against
+the mock server. The packages are the artifacts of the run.
+
+Releasing:
+
+1. Put the matching Amiga server in ApolloSoftware first.
+2. Set `VERSION_*` in `protocolTypes.h`, add the section in `WhatsNew.txt`,
+   merge, and push the tag (`1.5.3` or `1.5.3-beta`).
+3. GitHub makes a **draft** release with the `.deb`, `.rpm` and `.msi`. The
+   Mac package it builds is not signed and is only a check.
+4. Build the signed Mac package with `build_macos_client.sh`, add it to the
+   draft, complete the notes, and publish.
+
 ## Versioning
 
 Each script takes the version as an optional argument/parameter. When
