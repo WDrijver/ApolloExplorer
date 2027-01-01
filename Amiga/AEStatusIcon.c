@@ -98,16 +98,13 @@ static volatile BOOL s_RequesterOpen = FALSE;
 static volatile BOOL s_RequesterToFront = FALSE;
 static volatile BOOL s_HintOpen = FALSE;
 
-/* During a big transfer the client threads (priority 8) and the TCP stack (5)
- * keep the 68080 busy: the master (0) could not sample the counters and the
- * Workbench (1) could not draw the icon until the transfer was over.  So the
- * sampling runs in a small process at priority 9 that wakes every 0.2 s, and
- * after it put up a new icon the next transfer thread to pass a chunk sleeps
- * one tick, so the Workbench can draw it.  Running the transfers at a low
- * priority instead cost 15-20 % of the upload speed. */
+/* During a big transfer the client threads (priority 0) and the TCP stack (5)
+ * keep the 68080 busy.  So the sampling runs in a small process just above the
+ * transfers that wakes every 0.2 s, and after it put up a new icon the next
+ * transfer thread to pass a chunk sleeps one tick, so the Workbench can draw it. */
 static volatile BOOL s_YieldRequest = FALSE;
 static volatile BOOL s_StatusProcRunning = FALSE;
-#define STATUS_PROC_PRIORITY	9
+#define STATUS_PROC_PRIORITY	1
 
 #define TICKS_PER_SECOND	50
 #define SAMPLE_TICKS		TICKS_PER_SECOND		/* look once a second */

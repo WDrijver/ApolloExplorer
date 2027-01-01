@@ -248,7 +248,9 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 				{ NP_StackSize,		16384 },
 				{ NP_Name,			(ULONG)"AEClientThread" },
 				{ NP_Entry,			(ULONG)clientThread },
-				{ NP_Priority,		(ULONG)8 },
+				//Like any other program.  At priority 8 a long copy left no time for the
+				//rest: new connections took 6 to 8 s, and the server could not be stopped.
+				{ NP_Priority,		(ULONG)0 },
 				//{ NP_Output,		(ULONG)consoleHandle },
 				{ NP_Synchronous, 	FALSE },
 				{ TAG_DONE, 0UL }
@@ -1758,6 +1760,11 @@ exit_child: ;
 		disconnectMessage.header.type = PMT_CLOSING;
 		disconnectMessage.header.token = MAGIC_TOKEN;
 		snprintf( disconnectMessage.message, sizeof( disconnectMessage.message ), "Server is shutting down." );
+		//A client that no longer reads doesn't get another 30 s for this
+		struct timeval goodbyeTimeout;
+		goodbyeTimeout.tv_sec = 1;
+		goodbyeTimeout.tv_usec = 0;
+		setsockopt( newClientSocket, SOL_SOCKET, SO_SNDTIMEO, &goodbyeTimeout, sizeof( goodbyeTimeout ) );
 		sendMessage( SocketBase, newClientSocket, (ProtocolMessage_t*)&disconnectMessage );
 	}
 
