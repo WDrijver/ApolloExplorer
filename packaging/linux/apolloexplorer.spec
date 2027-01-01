@@ -1,3 +1,6 @@
+# qmake builds a release without debug information, so there is no debug package
+%global debug_package %{nil}
+
 Name:           apolloexplorer
 Version:        %{app_version}
 Release:        1%{?dist}

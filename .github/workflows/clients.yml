@@ -25,7 +25,7 @@ jobs:
           apt-get update -qq
           apt-get install -qy --no-install-recommends build-essential dpkg-dev git ca-certificates python3 \
             qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libgl1-mesa-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the package
         run: packaging/linux/build-deb.sh
       - name: Transfer tests against the mock server
@@ -34,7 +34,7 @@ jobs:
           python3 tests/acptest.py /usr/bin/acp
           mkdir b && cd b && qmake6 ../tests/guitest/guitest.pro && make -j"$(nproc)" && cd ..
           python3 tests/guitest.py b/guitest
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-deb
           path: packaging/linux/dist/*.deb
@@ -43,18 +43,18 @@ jobs:
   rpm:
     name: Linux .rpm
     runs-on: ubuntu-latest
-    container: fedora:latest
+    container: fedora:44   # the oldest supported one: the package also runs on newer ones
     steps:
       - name: Install Qt and build tools
         run: dnf install -qy rpm-build qt6-qtbase-devel qt6-qttools-devel gcc-c++ make git python3
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the package
         run: packaging/linux/build-rpm.sh
       - name: Transfer tests against the mock server
         run: |
           dnf install -qy packaging/linux/dist/apolloexplorer-[0-9]*.rpm
           python3 tests/acptest.py /usr/bin/acp
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-rpm
           path: packaging/linux/dist/apolloexplorer-[0-9]*.rpm
@@ -73,7 +73,7 @@ jobs:
       DEBIAN_FRONTEND: noninteractive
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-deb
       - name: Install and start
@@ -85,11 +85,30 @@ jobs:
           rc=0; timeout 10 ApolloExplorer || rc=$?
           test "$rc" = 124   # still running when timeout stopped it
 
+  rpm-install:
+    name: Install .rpm on the newest Fedora
+    needs: rpm
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-rpm
+      - name: Install and start
+        run: |
+          dnf install -qy ./*.rpm
+          acp --help
+          ash --help
+          rc=0; timeout 10 ApolloExplorer || rc=$?
+          test "$rc" = 124   # still running when timeout stopped it
+
   windows:
     name: Windows .msi
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Qt (MinGW)
         shell: pwsh
         run: |
@@ -126,7 +145,7 @@ jobs:
           if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -gt 1) { "ash: $LASTEXITCODE"; exit 1 }
           & $python tests\acptest.py "$dir\acp.exe"
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-msi
           path: packaging/windows/dist/*.msi
@@ -136,7 +155,7 @@ jobs:
     name: macOS (Intel and Apple Silicon, not signed)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Qt
         run: |
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q aqtinstall==3.3.0
@@ -156,7 +175,7 @@ jobs:
           codesign --force --deep --sign - out/ApolloExplorer.app
           packaging/macos/build-pkg.sh --prebuilt out
           cd packaging/macos/dist && for f in *.pkg; do mv "$f" "${f%.pkg}-unsigned.pkg"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-unsigned
           path: packaging/macos/dist/*.pkg
@@ -165,7 +184,7 @@ jobs:
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [deb, rpm, deb-install, windows, macos]
+    needs: [deb, rpm, deb-install, rpm-install, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,12 +192,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: The tag must match the version in the source
         run: |
           v="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' protocolTypes.h)"
           test "${TAG%%-*}" = "$v" || { echo "Tag $TAG, but protocolTypes.h says $v"; exit 1; }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: packages
           pattern: "{linux,windows}-*"
