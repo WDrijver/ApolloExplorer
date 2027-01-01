@@ -1,15 +1,14 @@
 IMPORTANT:Make sure you update the server binary on your Amiga BEFORE you use the new client.   All sorts of a interesting things might happen if you don't.
 
 Updates in Version 1.5.4
-Amiga server only.  No protocol change: it works with the PC and Mac programs 1.5.1 and later.
+No protocol change: this server works with the PC and Mac programs 1.5.1 and later, and the other way round.  There is no version 1.5.3.
+Changes for the Amiga server
  - Tools/ApolloExplorer is now the server itself instead of a start script.  Started from its icon it runs until you stop it; C:ApolloExplorerSrv is still there for the Shell.
  - The dock of ApolloOS R10 shows with a dot that the server runs, so there it has no icon on the Workbench (tool type NOICON).
  - A second start from the icon opens the status window of the server that runs: who is connected, and "Stop server".
  - When no client is found within 6 seconds after a start from the icon, a window tells where to download it.  It closes by itself when a client appears.
  - Started from the icon without a network, the server says so and can try again.  It used to give up without a word.
-
-Updates in Version 1.5.3
-Installer for macOS.  The Amiga server stays at 1.5.1, and no protocol change.
+Installer for macOS
  - The Mac installer puts the app in Applications and "acp" and "ash" in the Terminal's path.  Both are now part of the app, so Qt from Homebrew is no longer needed.
 
 Updates in Version 1.5.2
