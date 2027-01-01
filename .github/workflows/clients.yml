@@ -1,0 +1,196 @@
+# Builds the PC clients (app, acp, ash) as install packages: see packaging/README.md.
+# A version tag (1.5.3 or 1.5.3-beta) also makes a DRAFT release with the Linux and
+# Windows packages; a maintainer adds the signed Mac package and publishes it.
+name: PC clients
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-beta*"]
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    name: Linux .deb
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04   # the oldest supported one: the package also runs on newer ones
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install Qt and build tools
+        run: |
+          apt-get update -qq
+          apt-get install -qy --no-install-recommends build-essential dpkg-dev git ca-certificates python3 \
+            qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libgl1-mesa-dev
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: packaging/linux/build-deb.sh
+      - name: Transfer tests against the mock server
+        run: |
+          apt-get install -qy ./packaging/linux/dist/*.deb
+          python3 tests/acptest.py /usr/bin/acp
+          mkdir b && cd b && qmake6 ../tests/guitest/guitest.pro && make -j"$(nproc)" && cd ..
+          python3 tests/guitest.py b/guitest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: packaging/linux/dist/*.deb
+          if-no-files-found: error
+
+  rpm:
+    name: Linux .rpm
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install Qt and build tools
+        run: dnf install -qy rpm-build qt6-qtbase-devel qt6-qttools-devel gcc-c++ make git python3
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: packaging/linux/build-rpm.sh
+      - name: Transfer tests against the mock server
+        run: |
+          dnf install -qy packaging/linux/dist/apolloexplorer-[0-9]*.rpm
+          python3 tests/acptest.py /usr/bin/acp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: packaging/linux/dist/apolloexplorer-[0-9]*.rpm
+          if-no-files-found: error
+
+  deb-install:
+    name: Install .deb on ${{ matrix.image }}
+    needs: deb
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:12", "debian:13"]
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-deb
+      - name: Install and start
+        run: |
+          apt-get update -qq
+          apt-get install -qy ./*.deb
+          acp --help
+          ash --help
+          rc=0; timeout 10 ApolloExplorer || rc=$?
+          test "$rc" = 124   # still running when timeout stopped it
+
+  windows:
+    name: Windows .msi
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt (MinGW)
+        shell: pwsh
+        run: |
+          # 6.10.1: aqtinstall could not find 6.11 for Windows (September 2026)
+          pip install aqtinstall==3.3.0
+          if ($LASTEXITCODE) { exit 1 }
+          python -m aqt install-qt windows desktop 6.10.1 win64_mingw -O C:\Qt
+          if ($LASTEXITCODE) { exit 1 }
+          python -m aqt install-tool windows desktop tools_mingw1310 -O C:\Qt
+          if ($LASTEXITCODE) { exit 1 }
+          "C:\Qt\6.10.1\mingw_64\bin" >> $env:GITHUB_PATH
+          "C:\Qt\Tools\mingw1310_64\bin" >> $env:GITHUB_PATH
+      - name: Build the package
+        shell: pwsh
+        run: |
+          packaging\windows\build-msi.ps1
+          if (-not (Test-Path packaging\windows\dist\*.msi)) { exit 1 }
+      - name: Install, start, and transfer tests against the mock server
+        shell: pwsh
+        run: |
+          $msi = (Get-Item packaging\windows\dist\*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v msi.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content msi.log -Tail 60; exit 1 }
+          $dir = "C:\Program Files\ApolloExplorer"
+          Get-ChildItem $dir
+          $python = (Get-Command python).Source
+          # without Qt on the PATH, as on a user's PC
+          $env:Path = "C:\Windows\System32;C:\Windows"
+          $app = Start-Process "$dir\ApolloExplorer.exe" -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { "ApolloExplorer stopped with $($app.ExitCode)"; exit 1 }
+          Stop-Process $app
+          & "$dir\ash.exe" --help
+          if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -gt 1) { "ash: $LASTEXITCODE"; exit 1 }
+          & $python tests\acptest.py "$dir\acp.exe"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: packaging/windows/dist/*.msi
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Intel and Apple Silicon, not signed)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q aqtinstall==3.3.0
+          /tmp/v/bin/python -m aqt install-qt mac desktop 6.10.1 clang_64 -O "$HOME/Qt"
+          echo "$HOME/Qt/6.10.1/macos/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          qmake -recursive QMAKE_APPLE_DEVICE_ARCHS="x86_64 arm64" MACOSX_DEPLOYMENT_TARGET="13.0"
+          make -j"$(sysctl -n hw.ncpu)"
+      - name: Transfer tests against the mock server
+        run: python3 tests/acptest.py acp/acp
+      - name: Make the package
+        run: |
+          mkdir out
+          mv ApolloExplorerPC/ApolloExplorer.app acp/acp ash/ash out/
+          macdeployqt out/ApolloExplorer.app
+          codesign --force --deep --sign - out/ApolloExplorer.app
+          packaging/macos/build-pkg.sh --prebuilt out
+          cd packaging/macos/dist && for f in *.pkg; do mv "$f" "${f%.pkg}-unsigned.pkg"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-unsigned
+          path: packaging/macos/dist/*.pkg
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [deb, rpm, deb-install, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in the source
+        run: |
+          v="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' protocolTypes.h)"
+          test "${TAG%%-*}" = "$v" || { echo "Tag $TAG, but protocolTypes.h says $v"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          pattern: "{linux,windows}-*"
+          merge-multiple: true
+      - name: Make the draft
+        run: |
+          cd packages && sha256sum * | tee ../SHA256SUMS.txt && cd ..
+          server="$(sed -n 's/^#define VERSION_STRING "\(.*\)"/\1/p' Amiga/protocolTypes.h)"
+          { echo "Goes with Amiga server $server. Update the server first."
+            echo
+            echo "TODO before publishing: what is new, and the signed Mac package."
+          } > notes.md
+          case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$TAG" --draft $pre --verify-tag --title "ApolloExplorer ${TAG/-/ }" \
+            --notes-file notes.md packages/* SHA256SUMS.txt
