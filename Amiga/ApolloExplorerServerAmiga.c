@@ -516,6 +516,13 @@ int main(int argc, char *argv[])
 				aeMsg->port = 1;
 				newMessage->mn_Node.ln_Type = NT_REPLYMSG;
 				ReplyMsg( newMessage );
+			}else if( newMessage->mn_Node.ln_Type == NT_MESSAGE && newMessage->mn_ReplyPort != NULL
+				   && ( aeMsg->messageType == AEM_NewClient || aeMsg->messageType == AEM_KillClient ) )
+			{
+				//A client thread that was too late to register: it waits for this answer
+				dbglog( "[master] A late client thread.\n" );
+				newMessage->mn_Node.ln_Type = NT_REPLYMSG;
+				ReplyMsg( newMessage );
 			}else{
 				dbglog( "[master] We got an unknown message (0x%08x) on the message port.\n", (unsigned int)aeMsg->messageType );
 			}
@@ -577,31 +584,17 @@ int main(int argc, char *argv[])
 		if( shutdownReplyPort != NULL ) DeleteMsgPort( shutdownReplyPort );
 	}
 
-	//Wait (time-bounded) for EVERY spawned child process (client threads AND the
-	//discovery thread) to fully exit before we return from main().  Returning
-	//while a child is still executing lets the CLI unload our seglist out from
-	//under it, which crashes/hangs that child into an unkillable task.  The
-	//counter only hits 0 once each child has run its final cleanup.
+	//Wait for EVERY spawned child process (client threads AND the discovery thread)
+	//to exit, however long it takes: when we return from main() our code is unloaded,
+	//and a child that still runs in it brings the machine down.  This used to give up
+	//after 10 s, while a child can be in a send() for 30 s, or in a command that a
+	//remote shell started.
+	while( g_ActiveThreadCount > 0 )
 	{
-		ULONG drainTicks = 500;	//up to ~10s
-		for( ;; )
-		{
-			LONG remaining = g_ActiveThreadCount;
-			if( remaining <= 0 )
-			{
-				dbglog( "[master] All child threads have ended.\n" );
-			}
-			if( remaining <= 0 ) break;
-			answerWaitingMessages();
-			if( drainTicks == 0 )
-			{
-				dbglog( "[master] Timeout waiting for %ld child thread(s); forcing shutdown.\n", remaining );
-				break;
-			}
-			Delay( 2 );
-			drainTicks -= 2;
-		}
+		answerWaitingMessages();
+		Delay( 2 );
 	}
+	dbglog( "[master] All child threads have ended.\n" );
 
 	//Give the children's final return-into-system a moment to complete before the
 	//seglist can be unloaded.
