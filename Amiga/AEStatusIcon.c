@@ -47,6 +47,7 @@
 #include "AEUtil.h"
 #include "AEClientThread.h"
 #include "AEStatusIcon.h"
+#include "AEHintWindow.h"
 #include "statusicons.h"
 #include "wbicon.h"
 
@@ -492,9 +493,7 @@ static void statusProcess( void )
 
 /*****************************************************************************/
 
-#define CLIENT_HELP \
-	"Open ApolloExplorer on your computer to transfer files.\n" \
-	"Download for Linux, macOS and Windows: apolloupdate.com"
+#define CLIENT_HELP HINT_OPEN "\n" HINT_DOWNLOAD
 
 static BOOL isWindow( struct Window *window )
 {
@@ -611,23 +610,31 @@ BOOL statusClientFound( void )
 }
 
 /* Until OK, a client, the status requester or the end of the server. */
+static BOOL hintKeepOpen( void )
+{
+	return g_KeepServerRunning && !s_RequesterOpen && !statusClientFound();
+}
+
 static void hintProcess( void )
 {
-	struct EasyStruct easy =
+	//Without MUI (a bare AmigaOS) a requester with the same text
+	if( !hintWindowMUI( hintKeepOpen ) )
 	{
-		sizeof( struct EasyStruct ),
-		0,
-		(UBYTE *)"ApolloExplorer",
-		(UBYTE *)"ApolloExplorer is running.\n\n" CLIENT_HELP,
-		(UBYTE *)"OK"
-	};
-	struct Window *window = BuildEasyRequestArgs( NULL, &easy, 0, NULL );
-	if( isWindow( window ) )
-	{
-		while( g_KeepServerRunning && !s_RequesterOpen && !statusClientFound()
-			&& SysReqHandler( window, NULL, FALSE ) == -2 )
-			Delay( 5 );
-		FreeSysRequest( window );
+		struct EasyStruct easy =
+		{
+			sizeof( struct EasyStruct ),
+			0,
+			(UBYTE *)"ApolloExplorer",
+			(UBYTE *)"\n" HINT_RUNNING "\n\n" HINT_OPEN "\n\n" HINT_DOWNLOAD "\n",
+			(UBYTE *)"OK"
+		};
+		struct Window *window = BuildEasyRequestArgs( NULL, &easy, 0, NULL );
+		if( isWindow( window ) )
+		{
+			while( hintKeepOpen() && SysReqHandler( window, NULL, FALSE ) == -2 )
+				Delay( 5 );
+			FreeSysRequest( window );
+		}
 	}
 	endChild( &s_HintOpen );
 }
@@ -635,7 +642,7 @@ static void hintProcess( void )
 void statusShowHint( void )
 {
 	if( s_HintOpen || s_RequesterOpen ) return;
-	startChild( "ApolloExplorer hint", hintProcess, &s_HintOpen, 16384, 0 );
+	startChild( "ApolloExplorer hint", hintProcess, &s_HintOpen, 65536, 0 );
 }
 
 LONG statusAsk( const char *text, const char *buttons )

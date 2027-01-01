@@ -6,7 +6,7 @@ Changes for the Amiga server
  - Tools/ApolloExplorer is now the server itself instead of a start script.  Started from its icon it runs until you stop it; C:ApolloExplorerSrv is still there for the Shell.
  - The dock of ApolloOS R10 shows with a dot that the server runs, so there it has no icon on the Workbench (tool type NOICON).
  - A second start from the icon opens the status window of the server that runs: who is connected, and "Stop server".
- - When no client is found within 6 seconds after a start from the icon, a window tells where to download it.  It closes by itself when a client appears.
+ - When no client is found within 6 seconds after a start from the icon, a MUI window tells where to download it (a requester without MUI).  It closes by itself when a client appears.
  - Started from the icon without a network, the server says so and can try again.  It used to give up without a word.
  - Stopping the server no longer waits 3 seconds for an answer that never came.
 Installer for macOS
