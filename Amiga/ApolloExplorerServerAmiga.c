@@ -5,6 +5,9 @@
 #include <clib/dos_protos.h>
 #include <clib/exec_protos.h>
 #include <clib/wb_protos.h>
+#include <clib/icon_protos.h>
+#include <workbench/startup.h>
+#include <workbench/workbench.h>
 #include <sys/ioctl.h>
 #include <errno.h>
 
@@ -16,9 +19,11 @@
 #include "AEDiscoveryThread.h"
 #include "AEStatusIcon.h"
 
-UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (30.12.2026)";
+UBYTE *ver = "\0$VER: ApolloExplorerSrv " VERSION_STRING " (01.01.2027)";
 
 struct Library *SocketBase = NULL;
+
+char *__stdiowin = "NIL:";	//What libnix opens as stdin/stdout for a start from an icon: no CON: window, the server prints nothing there
 
 /*****************************************************************************/
 
@@ -38,6 +43,7 @@ volatile LONG g_ActiveThreadCount = 0;
 char* g_MessagePortName __attribute((aligned(4))) = MASTER_MSGPORT_NAME;
 struct MsgPort *g_AEServerMessagePort = NULL;
 char g_ShowWBIcon = 1;
+char g_FromWorkbench = 0;		//Started from its icon (or the dock), not from a Shell
 char g_UseArgsName = 0;
 char g_ArgsName[32] = { 0 };
 
@@ -87,19 +93,101 @@ static void answerWaitingMessages( void )
 	}
 }
 
-//Is another server running?  Two at a time took each other's connections.  One that
-//is shutting down gets the time to finish.
-static BOOL isAlreadyRunning( void )
+//Messages before the server serves: the port is there, so that a second start finds it
+static void answerEarlyMessages( void )
 {
-	for( int i = 0; i < 60; i++ )
+	struct Message *message;
+	while( ( message = GetMsg( g_AEServerMessagePort ) ) )
 	{
+		struct AEMessage *aeMsg = (struct AEMessage *)message;
+		if( aeMsg->messageType == AEM_Shutdown ) g_KeepServerRunning = 0;
+		if( aeMsg->messageType == AEM_ShowStatus ) aeMsg->port = 1;
+		if( message->mn_ReplyPort != NULL && message->mn_Node.ln_Type == NT_MESSAGE )
+		{
+			message->mn_Node.ln_Type = NT_REPLYMSG;
+			ReplyMsg( message );
+		}
+	}
+}
+
+//Make our public port, unless there is one: two servers took each other's connections
+static BOOL addMasterPort( void )
+{
+	BOOL added = FALSE;
+	Forbid();
+	if( FindPort( (STRPTR)g_MessagePortName ) == NULL )
+	{
+		AddPort( g_AEServerMessagePort );
+		added = TRUE;
+	}
+	Permit();
+	return added;
+}
+
+//Ask the server that runs to show its status window.  FALSE: it didn't, because
+//there is none, it is shutting down, or it is older than 1.5.4.
+static BOOL showRunningServer( void )
+{
+	static struct MsgPort *silent = NULL;	//This one didn't answer: don't ask it again
+	BOOL found = FALSE, shown = FALSE;
+	struct MsgPort *replyPort = CreateMsgPort();
+	struct AEMessage *message = AllocVec( sizeof( *message ), MEMF_PUBLIC|MEMF_CLEAR );
+
+	if( replyPort != NULL && message != NULL )
+	{
+		message->messageType = AEM_ShowStatus;
+		message->msg.mn_Length = sizeof( *message );
+		message->msg.mn_ReplyPort = replyPort;
+		message->msg.mn_Node.ln_Type = NT_MESSAGE;
 		Forbid();
 		struct MsgPort *port = FindPort( (STRPTR)g_MessagePortName );
+		if( port != NULL && port != silent )
+		{
+			PutMsg( port, (struct Message *)message );
+			found = TRUE;
+		}
 		Permit();
-		if( port == NULL ) return FALSE;
-		Delay( 10 );
+		if( found )
+		{
+			if( !waitForAck( replyPort, (struct Message *)message, 100 ) )
+			{
+				//An older server never answers this one.  Both stay allocated, and
+				//a late answer signals nobody: we may be gone by then.
+				replyPort->mp_Flags = PA_IGNORE;
+				silent = port;
+				return FALSE;
+			}
+			shown = message->port == 1;
+		}
 	}
-	return TRUE;
+	if( message != NULL ) FreeVec( message );
+	if( replyPort != NULL ) DeleteMsgPort( replyPort );
+	return shown;
+}
+
+//Started from an icon: NOICON is a tool type then.  The name and the rest are
+//read by the discovery thread.
+static void readToolTypes( struct WBStartup *startup )
+{
+	if( startup == NULL || startup->sm_NumArgs < 1 ) return;
+
+	BPTR oldDir = CurrentDir( startup->sm_ArgList[ 0 ].wa_Lock );
+	struct DiskObject *icon = GetDiskObject( (STRPTR)startup->sm_ArgList[ 0 ].wa_Name );
+	if( icon != NULL )
+	{
+		if( FindToolType( (CONST_STRPTR *)icon->do_ToolTypes, (STRPTR)"NOICON" ) ) g_ShowWBIcon = 0;
+		FreeDiskObject( icon );
+	}
+	CurrentDir( oldDir );
+}
+
+//A problem at the start: in the Shell that started us, or in a requester
+static void tell( const char *text )
+{
+	if( g_FromWorkbench )
+		statusAsk( text, "OK" );
+	else
+		printf( "%s\n", text );
 }
 
 #define ARGS_TEMPLATE "NAME/K,NOICON/s"
@@ -152,39 +240,85 @@ int main(int argc, char *argv[])
 	//SOCKET s = 0;
 	SOCKET serverSocket __attribute__((aligned(4))) = -1;
 	int res = 0;
+	int result = 0;
 
 	//We want to do at least a few attempts to start this
 	//Maybe the TCP/Stack is starting in the back ground
 	//and we need to give it a few seconds to start
 	int numberOfRestartAttempts = 15;
 
-	//Read the arguments passed at the CMD
-	readArguments();
+	//Read the arguments passed at the CMD, or the tool types of the icon
+	g_FromWorkbench = ( argc == 0 );
+	if( g_FromWorkbench )
+		readToolTypes( (struct WBStartup *)argv );
+	else
+		readArguments();
 
-	if( isAlreadyRunning() )
+	//A second start from an icon shows the status of the server that runs
+	if( g_FromWorkbench && showRunningServer() ) return 0;
+
+	//Create a message port so we can send the socket handles to child processes
+	dbglog( "[master] Creating message port %s.\n", g_MessagePortName );
+	g_AEServerMessagePort = CreateMsgPort();
+	if( g_AEServerMessagePort == NULL )
 	{
-		printf( "ApolloExplorer server is already running.\n" );
-		return 5;
+		dbglog( "Failed to create message port.\n" );
+		return 1;
 	}
+	g_AEServerMessagePort->mp_Node.ln_Name = g_MessagePortName;
+	g_AEServerMessagePort->mp_Node.ln_Pri = 0;
+
+	//A server that is shutting down gets 12 s to finish
+	for( int i = 0; !addMasterPort(); i++ )
+	{
+		//Several clicks while the old server stops: one of them became the new server
+		if( g_FromWorkbench && i % 5 == 4 && showRunningServer() )
+		{
+			DeleteMsgPort( g_AEServerMessagePort );
+			g_AEServerMessagePort = NULL;
+			return 0;
+		}
+		if( i == 60 )
+		{
+			DeleteMsgPort( g_AEServerMessagePort );
+			g_AEServerMessagePort = NULL;
+			tell( "ApolloExplorer server is already running." );
+			return 5;
+		}
+		Delay( 10 );
+	}
+	dbglog( "[master] Master Message Port: 0x%08x\n", (unsigned int)g_AEServerMessagePort );
 
 	//Initialise the client thread list
 	initialiseClientThreadList();
 
-	while( numberOfRestartAttempts-- > 0 )
+	//Somebody who clicked an icon waits for an answer: ask sooner
+	if( g_FromWorkbench ) numberOfRestartAttempts = 5;
+	while( g_KeepServerRunning )
 	{
-		dbglog( "Opening bsdsocket.library.\n" );
-		if( (SocketBase = OpenLibrary("bsdsocket.library", 4 )))
+		for( int i = 0; i < numberOfRestartAttempts && g_KeepServerRunning; i++ )
+		{
+			dbglog( "Opening bsdsocket.library.\n" );
+			if( (SocketBase = OpenLibrary("bsdsocket.library", 4 )))
+				break;
+			dbglog( "No TCP/IP Stack running!  Will retry in 2 seconds.\n" );
+			for( int t = 0; t < 20 && g_KeepServerRunning; t++ )
+			{
+				Delay( 5 );
+				answerEarlyMessages();
+			}
+		}
+		if( SocketBase || !g_KeepServerRunning || !g_FromWorkbench ) break;
+		if( statusAsk( "ApolloExplorer needs a network, and none is running.\nStart the network first.", "Try again|Cancel" ) != 1 )
 			break;
-		dbglog( "No TCP/IP Stack running!\n" );
-		dbglog( "Will retry in 2 seconds.\n" );
-		Delay( 100 );
 	}
 
 	//Did we open the bsdsocket library successfully?
 	if( !SocketBase )
 	{
 		dbglog( "Failed to open bsdsocket.library.  Is the TCP Stack running?.\n" );
-		return 1;
+		result = 1;
+		goto shutdown;
 	}
 
 	dbglog( "Opening socket.\n" );
@@ -192,7 +326,7 @@ int main(int argc, char *argv[])
 	if(serverSocket == SOCKET_ERROR)
 	{
 		dbglog( "socket error\n" );
-		return 1;
+		goto startfailed;
 	}
 
 	dbglog( "Setting re-useaddress socket options.\n" );
@@ -201,7 +335,7 @@ int main(int argc, char *argv[])
 	if(res == SOCKET_ERROR)
 	{
 		dbglog("setsockopt error\n");
-		return 1;
+		goto startfailed;
 	}
 
 	//Set non-blocking on the server socket
@@ -222,7 +356,7 @@ int main(int argc, char *argv[])
 	if(res == SOCKET_ERROR)
 	{
 		dbglog( "bind error\n" );
-		return 1;
+		goto startfailed;
 	}
 
 	dbglog( "Listening on port.\n" );
@@ -230,30 +364,23 @@ int main(int argc, char *argv[])
 	if(res == SOCKET_ERROR)
 	{
 		dbglog( "listen error\n" );
-		return 1;
+		goto startfailed;
 	}
 
 	//The main loop polls the (non-blocking) server socket with accept() and the message port,
 	//with Delay() in between - see the loop below for why there is no WaitSelect() here.
-
-	//Create a message port so we can send the socket handles to child processes
-	dbglog( "[master] Creating message port %s.\n", g_MessagePortName );
-	g_AEServerMessagePort = CreateMsgPort();
-	if( g_AEServerMessagePort == NULL )
-	{
-		dbglog( "Failed to create message port.\n" );
-		goto shutdown;
-	}
-	g_AEServerMessagePort->mp_Node.ln_Name = g_MessagePortName;
-	g_AEServerMessagePort->mp_Node.ln_Pri = 0;
-	AddPort( g_AEServerMessagePort );
-	dbglog( "[master] Master Message Port: 0x%08x\n", (unsigned int)g_AEServerMessagePort );
 
 	//The Workbench AppIcon: a live status display (AEStatusIcon.c)
 	statusIconInit();
 
 	//Start announcing our presence on the network
 	startDiscoveryThread();
+
+	//Started from an icon: 6 s for a client to show up (the app asks for servers
+	//every 2 s), then tell where to find it
+	//The clock, not a count of Delay( 1 ): that takes longer than a tick
+	BOOL hintWaiting = g_FromWorkbench;
+	ULONG hintStart = nowTicks();
 
 	//Start listening for new connections
 	while( g_KeepServerRunning )
@@ -262,6 +389,7 @@ int main(int argc, char *argv[])
 		//connection (every acp or ash call) waited 50 ms on average here before
 		//it was even accepted.  An accept() that finds nobody costs next to nothing.
 		Delay( 1 );
+		statusMasterRuns();
 
 		//Last-resort exit: allow CTRL-C / Break <task> to bring the server down
 		//cleanly even if no client/Tool is able to talk to us.
@@ -297,6 +425,12 @@ int main(int argc, char *argv[])
 		//The AppIcon: double-clicks (its image and label are kept current by a
 		//process of its own, see AEStatusIcon.c)
 		statusIconHandleMessages();
+
+		if( hintWaiting && nowTicks() - hintStart >= 300 )
+		{
+			hintWaiting = FALSE;
+			if( !statusClientFound() ) statusShowHint();
+		}
 
 		//Anything on the message port waiting?
 		//dbglog( "Checking message port.\n" );
@@ -378,11 +512,31 @@ int main(int argc, char *argv[])
 				freeClientThreadList( clientListCopy );
 
 				PutMsg( newMessage->mn_ReplyPort, (struct Message*)clientListMessage );
+			}else if( aeMsg->messageType == AEM_ShowStatus )
+			{
+				dbglog( "[master] A second start: showing the status.\n" );
+				statusShow();
+				aeMsg->port = 1;
+				newMessage->mn_Node.ln_Type = NT_REPLYMSG;
+				ReplyMsg( newMessage );
+			}else if( newMessage->mn_Node.ln_Type == NT_MESSAGE && newMessage->mn_ReplyPort != NULL
+				   && ( aeMsg->messageType == AEM_NewClient || aeMsg->messageType == AEM_KillClient ) )
+			{
+				//A client thread that was too late to register: it waits for this answer
+				dbglog( "[master] A late client thread.\n" );
+				newMessage->mn_Node.ln_Type = NT_REPLYMSG;
+				ReplyMsg( newMessage );
 			}else{
 				dbglog( "[master] We got an unknown message (0x%08x) on the message port.\n", (unsigned int)aeMsg->messageType );
 			}
 		}
 	}
+
+	goto shutdown;
+
+	startfailed:
+	tell( "ApolloExplorer could not start: its network port can't be used." );
+	result = 1;
 
 	shutdown:
 	dbglog( "[master] Shutting down.\n" );
@@ -399,19 +553,28 @@ int main(int argc, char *argv[])
 	//so we never hang if it has already gone.
 	{
 		struct MsgPort *shutdownReplyPort = CreateMsgPort();
-		Forbid();
-		struct MsgPort *discoveryMsgPort = FindPort( DISCOVERY_MESSAGE_PORT_NAME );
-		Permit();
-		if( discoveryMsgPort != NULL && shutdownReplyPort != NULL )
+		struct AEMessage killDiscoveryMessage;
+		BOOL sent = FALSE;
+		if( shutdownReplyPort != NULL )
 		{
 			dbglog( "[master] Signalling the discovery thread to terminate.\n" );
-			struct AEMessage killDiscoveryMessage;
 			memset( &killDiscoveryMessage, 0, sizeof( killDiscoveryMessage ) );
 			killDiscoveryMessage.messageType = AEM_Shutdown;
 			killDiscoveryMessage.msg.mn_Length = sizeof( killDiscoveryMessage );
 			killDiscoveryMessage.msg.mn_ReplyPort = shutdownReplyPort;
 			killDiscoveryMessage.msg.mn_Node.ln_Type = NT_MESSAGE;
-			PutMsg( discoveryMsgPort, (struct Message*)&killDiscoveryMessage );
+			//Find and send in one go: the thread may be removing its port
+			Forbid();
+			struct MsgPort *discoveryMsgPort = FindPort( DISCOVERY_MESSAGE_PORT_NAME );
+			if( discoveryMsgPort != NULL )
+			{
+				PutMsg( discoveryMsgPort, (struct Message*)&killDiscoveryMessage );
+				sent = TRUE;
+			}
+			Permit();
+		}
+		if( sent )
+		{
 			if( !waitForAck( shutdownReplyPort, (struct Message*)&killDiscoveryMessage, 150 ) )
 			{
 				dbglog( "[master] Discovery did not ack within 3s; continuing.\n" );
@@ -424,31 +587,17 @@ int main(int argc, char *argv[])
 		if( shutdownReplyPort != NULL ) DeleteMsgPort( shutdownReplyPort );
 	}
 
-	//Wait (time-bounded) for EVERY spawned child process (client threads AND the
-	//discovery thread) to fully exit before we return from main().  Returning
-	//while a child is still executing lets the CLI unload our seglist out from
-	//under it, which crashes/hangs that child into an unkillable task.  The
-	//counter only hits 0 once each child has run its final cleanup.
+	//Wait for EVERY spawned child process (client threads AND the discovery thread)
+	//to exit, however long it takes: when we return from main() our code is unloaded,
+	//and a child that still runs in it brings the machine down.  This used to give up
+	//after 10 s, while a child can be in a send() for 30 s, or in a command that a
+	//remote shell started.
+	while( g_ActiveThreadCount > 0 )
 	{
-		ULONG drainTicks = 500;	//up to ~10s
-		for( ;; )
-		{
-			LONG remaining = g_ActiveThreadCount;
-			if( remaining <= 0 )
-			{
-				dbglog( "[master] All child threads have ended.\n" );
-			}
-			if( remaining <= 0 ) break;
-			answerWaitingMessages();
-			if( drainTicks == 0 )
-			{
-				dbglog( "[master] Timeout waiting for %ld child thread(s); forcing shutdown.\n", remaining );
-				break;
-			}
-			Delay( 2 );
-			drainTicks -= 2;
-		}
+		answerWaitingMessages();
+		Delay( 2 );
 	}
+	dbglog( "[master] All child threads have ended.\n" );
 
 	//Give the children's final return-into-system a moment to complete before the
 	//seglist can be unloaded.
@@ -482,7 +631,7 @@ int main(int argc, char *argv[])
 	}
 
 	dbglog( "[master] Terminating.\n" );
-	return 0;
+	return result;
 }
 
 

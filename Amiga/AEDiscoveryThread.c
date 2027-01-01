@@ -44,6 +44,11 @@
 extern char g_UseArgsName;
 extern char g_ArgsName[32];
 extern char g_KeepServerRunning;
+extern char g_FromWorkbench;
+
+/* A computer with the ApolloExplorer app or acp/ash open asked for servers */
+volatile char g_ClientSeen = 0;
+
 extern volatile LONG g_ActiveThreadCount;
 STRPTR g_DiscoveryMessagePortName __attribute__((aligned(4))) = DISCOVERY_MESSAGE_PORT_NAME;
 
@@ -608,6 +613,9 @@ static void discoveryThreadBody()
 		{
 			dbglog( "[discoverySocket] ToolTypes Name: %s\n", name );
 			strncpy( announceMessage->name, name, sizeof( announceMessage->name ) );
+		} else if( g_FromWorkbench ) {
+				//The name the start script gave before 1.5.4: ApolloOS or AmigaOS
+				strncpy( announceMessage->name, announceMessage->osName, sizeof( announceMessage->name ) );
 		} else {
 				dbglog( "[discoverySocket] no tooltype name found, using detected hardware: %s\n", hardwareName );
 				strncpy( announceMessage->name, hardwareName, sizeof( announceMessage->name ) );
@@ -732,6 +740,7 @@ static void discoveryThreadBody()
 			}
 
 			//If we got this far, then we should send the device info
+			g_ClientSeen = 1;
 			//dbglog( "[discoverySocket] Sending reply to device discovery.\n" );
 			bytesSent = sendto( discoverySocket, announceMessage, announceMessage->header.length, 0, requestorAddress, requestorAddressLen );
 		}
@@ -752,13 +761,21 @@ static void discoveryThreadBody()
 
 	//Clear out and then free the message port
 	dbglog( "[discovery] Removing message port.\n" );
-	struct Message *newMessage = GetMsg( messagePort );
-	while( newMessage )
+	if( messagePort != NULL )
 	{
-		newMessage = GetMsg( messagePort );
+		struct Message *newMessage;
+		Forbid();
+		RemPort( messagePort );
+		Permit();
+		//Answer what is left: the master waits for the answer to its shutdown
+		//message, and this loop may have ended before reading it
+		while( ( newMessage = GetMsg( messagePort ) ) != NULL )
+		{
+			if( newMessage->mn_ReplyPort != NULL && newMessage->mn_Node.ln_Type == NT_MESSAGE )
+				ReplyMsg( newMessage );
+		}
+		DeleteMsgPort( messagePort );
 	}
-	RemPort( messagePort );
-	DeleteMsgPort( messagePort );
 
 	//Free our messagebuffer
 	dbglog( "[discovery] Freeing memory.\n" );

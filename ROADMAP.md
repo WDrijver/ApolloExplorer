@@ -4,8 +4,10 @@ The progress tracker for ApolloExplorer. Keep it current.
 
 ## Status
 
-- Version 1.5.3 (PC and Mac programs, in work): a Mac installer with `acp`
-  and `ash` inside the app.
+- Version 1.5.4 (in work): the server starts from its icon or the dock of
+  ApolloOS R10, shows its status on a second start and a hint when no client is
+  found; a Mac installer with `acp` and `ash` inside the app. 1.5.3 was never
+  released.
 - Version 1.5.2 (2027-01-01, beta, PC and Mac programs): the About and What's New
   windows showed 1.4. The server stays at 1.5.1 (`Amiga/protocolTypes.h`).
 - Version 1.5.1 (2026-12-30, beta): delete and listing faults in the

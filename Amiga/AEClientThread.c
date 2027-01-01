@@ -16,6 +16,7 @@
 #include <netinet/tcp.h>
 #include <proto/dos.h>
 #include <clib/exec_protos.h>
+#include <clib/alib_protos.h>
 //#include <clib/timer_protos.h>
 #include <inline/timer.h>
 #include <dos/dostags.h>
@@ -247,6 +248,9 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 				{ NP_StackSize,		16384 },
 				{ NP_Name,			(ULONG)"AEClientThread" },
 				{ NP_Entry,			(ULONG)clientThread },
+				//Above the TCP stack (5): at priority 0 an upload was 25 % slower and a
+				//download 16 %.  So that a long copy leaves time for the rest, a transfer
+				//sleeps when the master didn't run for a while (AEStatusIcon.c, yield()).
 				{ NP_Priority,		(ULONG)8 },
 				//{ NP_Output,		(ULONG)consoleHandle },
 				{ NP_Synchronous, 	FALSE },
@@ -277,6 +281,12 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 			//client's connect time.  WaitSelect() with no sockets is a timed signal
 			//wait; the master is in it only for those few ms.
 			LONG regTimeout = 50;	//~5s at 100 ms per wait
+			//Messages that aren't the child's (a second start, ApolloExplorerTool) wait
+			//here for the main loop.  Taken for the child's answer, they left the child
+			//without a reply for ever, and the server then ended under it.
+			struct List others;
+			struct Node *other;
+			NewList( &others );
 			while( regTimeout-- > 0 )
 			{
 				clientMessage = GetMsg( msgPort );
@@ -292,8 +302,16 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 						g_KeepServerRunning = 0;
 						newClientMessage->msg.mn_Node.ln_Type = NT_REPLYMSG;
 						ReplyMsg( clientMessage );
+						while( ( other = RemHead( &others ) ) != NULL ) PutMsg( msgPort, (struct Message *)other );
 						CloseSocket( clientSocket );
 						return;
+					}
+					if( clientMessage->mn_Node.ln_Type != NT_MESSAGE
+					 || ( newClientMessage->messageType != AEM_NewClient && newClientMessage->messageType != AEM_KillClient ) )
+					{
+						AddTail( &others, (struct Node *)clientMessage );
+						newClientMessage = NULL;
+						continue;
 					}
 					break;	//Got the child's AEM_NewClient / AEM_KillClient
 				}
@@ -302,6 +320,18 @@ void startClientThread( struct Library *SocketBase, struct MsgPort *msgPort, SOC
 				regWait.tv_usec = 100000;
 				ULONG regSignals = 1UL << msgPort->mp_SigBit;
 				WaitSelect( 0, NULL, NULL, NULL, &regWait, &regSignals );
+			}
+			{
+				//PutMsg() makes an answer that came back into a message: keep its type
+				BYTE type;
+				while( ( other = RemHead( &others ) ) != NULL )
+				{
+					type = other->ln_Type;
+					Forbid();
+					PutMsg( msgPort, (struct Message *)other );
+					other->ln_Type = type;
+					Permit();
+				}
 			}
 			if( newClientMessage == NULL )
 			{
@@ -658,7 +688,7 @@ static void clientThreadBody()
 	socketTimeout.tv_usec = 0;
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_RCVTIMEO, &socketTimeout, sizeof( socketTimeout ) );
 	dbglog( "[child] SO_RCVTIMEO setsockopt returned %ld\n", returnCode );
-	socketTimeout.tv_sec = 30;
+	socketTimeout.tv_sec = 2;	//sendMessage() repeats it, and looks in between whether the server stops
 	returnCode = setsockopt( newClientSocket, SOL_SOCKET, SO_SNDTIMEO, &socketTimeout, sizeof( socketTimeout ) );
 	dbglog( "[child] SO_SNDTIMEO setsockopt returned %ld\n", returnCode );
 
@@ -1731,6 +1761,11 @@ exit_child: ;
 		disconnectMessage.header.type = PMT_CLOSING;
 		disconnectMessage.header.token = MAGIC_TOKEN;
 		snprintf( disconnectMessage.message, sizeof( disconnectMessage.message ), "Server is shutting down." );
+		//A client that no longer reads doesn't get another 30 s for this
+		struct timeval goodbyeTimeout;
+		goodbyeTimeout.tv_sec = 1;
+		goodbyeTimeout.tv_usec = 0;
+		setsockopt( newClientSocket, SOL_SOCKET, SO_SNDTIMEO, &goodbyeTimeout, sizeof( goodbyeTimeout ) );
 		sendMessage( SocketBase, newClientSocket, (ProtocolMessage_t*)&disconnectMessage );
 	}
 

@@ -28,6 +28,23 @@ void statusIconInit( void );
 void statusIconHandleMessages( void );	/* AppIcon double-clicks */
 void statusIconCleanup( void );
 
+/* The status requester; comes to the front when it is open already. */
+void statusShow( void );
+
+/* Started from an icon and no client found: tell where the client is.  Closes
+ * by itself when one is found. */
+BOOL statusClientFound( void );
+void statusShowHint( void );
+
+/* A requester in the caller's own task: EasyRequest()'s answer. */
+LONG statusAsk( const char *text, const char *buttons );
+
+/* The master calls this in its loop: it got time to run. */
+void statusMasterRuns( void );
+
+/* The system time in ticks (1/50 s). */
+ULONG nowTicks( void );
+
 /* Any task: counters for the display. */
 void statusAddBytesIn( ULONG bytes );
 void statusAddBytesOut( ULONG bytes );
