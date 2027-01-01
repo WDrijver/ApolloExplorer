@@ -108,7 +108,12 @@ BOOL hintWindowMUI( BOOL (*keepOpen)( void ) )
 		{
 			ULONG id = DoMethod( app, MUIM_Application_NewInput, (ULONG)&signals );
 			if( id == ID_OK || id == (ULONG)MUIV_Application_ReturnID_Quit ) break;
-			if( signals ) Delay( 2 );
+			if( signals )
+			{
+				Delay( 2 );
+				//Only what arrived, and cleared, as Wait() would do it
+				signals &= SetSignal( 0, signals );
+			}
 		}
 		MUI_DisposeObject( app );
 	}
