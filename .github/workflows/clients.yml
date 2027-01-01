@@ -171,7 +171,8 @@ jobs:
           cd ..
           python tests\guitest.py b\release\guitest.exe
           exit $LASTEXITCODE
-      - name: Screenshots of the installed app
+      - name: Screenshot of the installed app
+        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -190,6 +191,7 @@ jobs:
           if ($app.HasExited) { "ApolloExplorer stopped with $($app.ExitCode)"; exit 1 }
           Stop-Process $app, $mock
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: screenshot-of-windows
           path: windows-app.png
