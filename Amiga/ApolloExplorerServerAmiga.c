@@ -171,7 +171,7 @@ static void readToolTypes( struct WBStartup *startup )
 	struct DiskObject *icon = GetDiskObject( (STRPTR)startup->sm_ArgList[ 0 ].wa_Name );
 	if( icon != NULL )
 	{
-		if( FindToolType( icon->do_ToolTypes, (STRPTR)"NOICON" ) ) g_ShowWBIcon = 0;
+		if( FindToolType( (CONST_STRPTR *)icon->do_ToolTypes, (STRPTR)"NOICON" ) ) g_ShowWBIcon = 0;
 		FreeDiskObject( icon );
 	}
 	CurrentDir( oldDir );
