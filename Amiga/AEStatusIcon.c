@@ -91,7 +91,6 @@ static ULONG s_LastChangeTick = 0;
 static ULONG s_LastIn = 0, s_LastOut = 0, s_LastErrors = 0;
 static ULONG s_LastInTick = 0, s_LastOutTick = 0, s_LastErrorTick = 0;
 static ULONG s_RateIn = 0, s_RateOut = 0;
-static BOOL s_HaveSample = FALSE;
 static BOOL s_ErrorSeen = FALSE;
 
 static volatile BOOL s_RequesterOpen = FALSE;
@@ -118,7 +117,7 @@ static volatile BOOL s_StatusProcRunning = FALSE;
 
 /*****************************************************************************/
 
-static ULONG nowTicks( void )
+ULONG nowTicks( void )
 {
 	struct DateStamp ds;
 	DateStamp( &ds );
@@ -404,20 +403,18 @@ static void statusIconUpdate( void )
 
 	//Sample the counters
 	ULONG in = s_BytesIn, out = s_BytesOut, errors = s_Errors;
-	if( !s_HaveSample )
-	{
-		s_LastIn = in; s_LastOut = out; s_LastErrors = errors;
-		s_HaveSample = TRUE;
-	}
 	ULONG deltaIn = in - s_LastIn, deltaOut = out - s_LastOut;
+	Forbid();		//the requester adds these up
 	s_TotalIn += deltaIn;
 	s_TotalOut += deltaOut;
+	s_LastIn = in; s_LastOut = out;
+	Permit();
 	s_RateIn = (ULONG)( (unsigned long long)deltaIn * TICKS_PER_SECOND / elapsed );
 	s_RateOut = (ULONG)( (unsigned long long)deltaOut * TICKS_PER_SECOND / elapsed );
 	if( deltaIn ) s_LastInTick = now;
 	if( deltaOut ) s_LastOutTick = now;
 	if( errors != s_LastErrors ) { s_LastErrorTick = now; s_ErrorSeen = TRUE; }
-	s_LastIn = in; s_LastOut = out; s_LastErrors = errors;
+	s_LastErrors = errors;
 	s_LastSampleTick = now;
 
 	if( s_AppIconPort == NULL ) return;
@@ -511,8 +508,13 @@ static void requesterProcess( void )
 	char total[ 2 ][ 16 ];
 	int length = 0;
 
-	formatSize( total[ 0 ], sizeof( total[ 0 ] ), s_TotalIn );
-	formatSize( total[ 1 ], sizeof( total[ 1 ] ), s_TotalOut );
+	//The totals up to the last sample, plus what came after it
+	Forbid();
+	unsigned long long totalIn = s_TotalIn + (ULONG)( s_BytesIn - s_LastIn );
+	unsigned long long totalOut = s_TotalOut + (ULONG)( s_BytesOut - s_LastOut );
+	Permit();
+	formatSize( total[ 0 ], sizeof( total[ 0 ] ), totalIn );
+	formatSize( total[ 1 ], sizeof( total[ 1 ] ), totalOut );
 
 	//Who is connected
 	lockClientThreadList();

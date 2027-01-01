@@ -39,6 +39,9 @@ void statusShowHint( void );
 /* A requester in the caller's own task: EasyRequest()'s answer. */
 LONG statusAsk( const char *text, const char *buttons );
 
+/* The system time in ticks (1/50 s). */
+ULONG nowTicks( void );
+
 /* Any task: counters for the display. */
 void statusAddBytesIn( ULONG bytes );
 void statusAddBytesOut( ULONG bytes );

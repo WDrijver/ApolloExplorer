@@ -126,6 +126,7 @@ static BOOL addMasterPort( void )
 //there is none, it is shutting down, or it is older than 1.5.4.
 static BOOL showRunningServer( void )
 {
+	static struct MsgPort *silent = NULL;	//This one didn't answer: don't ask it again
 	BOOL found = FALSE, shown = FALSE;
 	struct MsgPort *replyPort = CreateMsgPort();
 	struct AEMessage *message = AllocVec( sizeof( *message ), MEMF_PUBLIC|MEMF_CLEAR );
@@ -138,7 +139,7 @@ static BOOL showRunningServer( void )
 		message->msg.mn_Node.ln_Type = NT_MESSAGE;
 		Forbid();
 		struct MsgPort *port = FindPort( (STRPTR)g_MessagePortName );
-		if( port != NULL )
+		if( port != NULL && port != silent )
 		{
 			PutMsg( port, (struct Message *)message );
 			found = TRUE;
@@ -151,6 +152,7 @@ static BOOL showRunningServer( void )
 				//An older server never answers this one.  Both stay allocated, and
 				//a late answer signals nobody: we may be gone by then.
 				replyPort->mp_Flags = PA_IGNORE;
+				silent = port;
 				return FALSE;
 			}
 			shown = message->port == 1;
@@ -267,6 +269,13 @@ int main(int argc, char *argv[])
 	//A server that is shutting down gets 12 s to finish
 	for( int i = 0; !addMasterPort(); i++ )
 	{
+		//Several clicks while the old server stops: one of them became the new server
+		if( g_FromWorkbench && i % 5 == 4 && showRunningServer() )
+		{
+			DeleteMsgPort( g_AEServerMessagePort );
+			g_AEServerMessagePort = NULL;
+			return 0;
+		}
 		if( i == 60 )
 		{
 			DeleteMsgPort( g_AEServerMessagePort );
@@ -367,7 +376,9 @@ int main(int argc, char *argv[])
 
 	//Started from an icon: 6 s for a client to show up (the app asks for servers
 	//every 2 s), then tell where to find it
-	int hintTicks = g_FromWorkbench ? 300 : 0;
+	//The clock, not a count of Delay( 1 ): that takes longer than a tick
+	BOOL hintWaiting = g_FromWorkbench;
+	ULONG hintStart = nowTicks();
 
 	//Start listening for new connections
 	while( g_KeepServerRunning )
@@ -412,7 +423,11 @@ int main(int argc, char *argv[])
 		//process of its own, see AEStatusIcon.c)
 		statusIconHandleMessages();
 
-		if( hintTicks > 0 && --hintTicks == 0 && !statusClientFound() ) statusShowHint();
+		if( hintWaiting && nowTicks() - hintStart >= 300 )
+		{
+			hintWaiting = FALSE;
+			if( !statusClientFound() ) statusShowHint();
+		}
 
 		//Anything on the message port waiting?
 		//dbglog( "Checking message port.\n" );
@@ -528,19 +543,28 @@ int main(int argc, char *argv[])
 	//so we never hang if it has already gone.
 	{
 		struct MsgPort *shutdownReplyPort = CreateMsgPort();
-		Forbid();
-		struct MsgPort *discoveryMsgPort = FindPort( DISCOVERY_MESSAGE_PORT_NAME );
-		Permit();
-		if( discoveryMsgPort != NULL && shutdownReplyPort != NULL )
+		struct AEMessage killDiscoveryMessage;
+		BOOL sent = FALSE;
+		if( shutdownReplyPort != NULL )
 		{
 			dbglog( "[master] Signalling the discovery thread to terminate.\n" );
-			struct AEMessage killDiscoveryMessage;
 			memset( &killDiscoveryMessage, 0, sizeof( killDiscoveryMessage ) );
 			killDiscoveryMessage.messageType = AEM_Shutdown;
 			killDiscoveryMessage.msg.mn_Length = sizeof( killDiscoveryMessage );
 			killDiscoveryMessage.msg.mn_ReplyPort = shutdownReplyPort;
 			killDiscoveryMessage.msg.mn_Node.ln_Type = NT_MESSAGE;
-			PutMsg( discoveryMsgPort, (struct Message*)&killDiscoveryMessage );
+			//Find and send in one go: the thread may be removing its port
+			Forbid();
+			struct MsgPort *discoveryMsgPort = FindPort( DISCOVERY_MESSAGE_PORT_NAME );
+			if( discoveryMsgPort != NULL )
+			{
+				PutMsg( discoveryMsgPort, (struct Message*)&killDiscoveryMessage );
+				sent = TRUE;
+			}
+			Permit();
+		}
+		if( sent )
+		{
 			if( !waitForAck( shutdownReplyPort, (struct Message*)&killDiscoveryMessage, 150 ) )
 			{
 				dbglog( "[master] Discovery did not ack within 3s; continuing.\n" );

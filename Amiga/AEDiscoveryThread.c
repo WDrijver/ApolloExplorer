@@ -761,13 +761,21 @@ static void discoveryThreadBody()
 
 	//Clear out and then free the message port
 	dbglog( "[discovery] Removing message port.\n" );
-	struct Message *newMessage = GetMsg( messagePort );
-	while( newMessage )
+	if( messagePort != NULL )
 	{
-		newMessage = GetMsg( messagePort );
+		struct Message *newMessage;
+		Forbid();
+		RemPort( messagePort );
+		Permit();
+		//Answer what is left: the master waits for the answer to its shutdown
+		//message, and this loop may have ended before reading it
+		while( ( newMessage = GetMsg( messagePort ) ) != NULL )
+		{
+			if( newMessage->mn_ReplyPort != NULL && newMessage->mn_Node.ln_Type == NT_MESSAGE )
+				ReplyMsg( newMessage );
+		}
+		DeleteMsgPort( messagePort );
 	}
-	RemPort( messagePort );
-	DeleteMsgPort( messagePort );
 
 	//Free our messagebuffer
 	dbglog( "[discovery] Freeing memory.\n" );
