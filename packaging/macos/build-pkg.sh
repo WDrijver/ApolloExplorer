@@ -36,8 +36,9 @@ done
 # finds (in Downloads, say) and leaves /Applications empty. Not version checked:
 # going back to an older version works too.
 pkgbuild --analyze --root "$WORK/root" "$WORK/components.plist"
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' \
-                        -c 'Set :0:BundleIsVersionChecked false' "$WORK/components.plist"
+# (plutil, because the pkgbuild of macOS 27 leaves out BundleIsRelocatable)
+plutil -replace 0.BundleIsRelocatable -bool false "$WORK/components.plist"
+plutil -replace 0.BundleIsVersionChecked -bool false "$WORK/components.plist"
 
 pkgbuild --root "$WORK/root" --component-plist "$WORK/components.plist" \
     --identifier "$IDENTIFIER" --version "$VERSION" --install-location / \
